@@ -1,0 +1,63 @@
+# Plainroot API
+
+`plainroot-api` is the workspace root for Plainroot's reusable libraries. It
+owns their submodule pins, build order, development scripts, and staged library
+installation. Desktop services and consumer applications live in their own
+roots.
+
+Clone the API workspace and its component repositories with:
+
+```sh
+git clone --recurse-submodules git@github.com:LineageWorks/plainroot-api.git
+cd plainroot-api
+```
+
+The shared `plainroot-scripts` checkout is expected beside this root. Set
+`PLAINROOT_SCRIPTS_ROOT` to use a different checkout.
+
+## Workspace projects
+
+The API workspace builds:
+
+- `plainroot-core`, `plainroot-config`, `plainroot-i18n`, and `plainroot-state`
+  for common lifecycle, configuration, localization, and state contracts.
+- `plainroot-audio` and `plainroot-audio-visualizer` for capture and
+  renderer-neutral visualization data.
+- `plainroot-image`, `plainroot-render`, `plainroot-graph`, and
+  `plainroot-canvas-lua` for renderer-independent content and scene APIs.
+- `plainroot-gfx-vulkan` and `plainroot-wayland` for backend integrations.
+- `plainroot-settings-client`, `plainroot-system-info`, and
+  `plainroot-storage` for typed service and host-facing APIs.
+- `plainroot-validation`, `plainroot-ui`, `plainroot-ui-mdviewer`, and
+  `plainroot-toolkit` for validation and application UI composition.
+
+`third_party/md4c` is pinned here because `plainroot-ui-mdviewer` consumes it.
+
+## Build and test
+
+```sh
+just build
+just build-tests
+just test
+just test-project plainroot-ui "UI layout containers"
+just --set locale ru run-showcase
+just run-graph-demo
+just run-todos
+just run-lua-todos
+just run-audio-visualizer-test
+just stage
+```
+
+Meson build trees live in `build/`. `PLAINROOT_REBUILD=0` reuses a configured
+tree when running `build-if-needed` through another Plainroot root. Set
+`PLAINROOT_BUILD_ROOT`, `PLAINROOT_BUILD_TYPE`, `PLAINROOT_BUILD_JOBS`,
+`PLAINROOT_PREFIX`, or `PLAINROOT_STAGE_ROOT` to override local defaults.
+Workspace dependencies resolve through sibling Meson `meson-uninstalled`
+packages; the build does not require installing these libraries on the host.
+
+Use `just update` to advance this root's component submodules and `just status`
+to review their pins. Commit reviewed component changes in their owning
+repositories before committing updated root pins.
+
+Each library keeps its own public API and version. The submodule repositories
+remain independently buildable and versioned outside this aggregate root.
