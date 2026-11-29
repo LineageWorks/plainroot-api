@@ -16,11 +16,11 @@ PROJECTS=(
   plainroot-audio
   plainroot-image
   plainroot-render
+  plainroot-canvas-lua
   plainroot-graph
   plainroot-graph-lua
   plainroot-system-info
   plainroot-audio-visualizer
-  plainroot-canvas-lua
   plainroot-gfx-vulkan
   plainroot-wayland
   plainroot-settings-client
