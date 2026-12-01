@@ -63,7 +63,7 @@ has_build_tests_option() {
 }
 
 configure_and_build() {
-  local project=$1 project_dir="$ROOT_DIR/$1" build_dir="$BUILD_ROOT/$1"
+  local project=$1 project_dir="${2:-$ROOT_DIR/$1}" build_dir="$BUILD_ROOT/$1"
   local dependency workspace_project expected_build_dir dependency_info
   local -a dependencies=() meson_args=(--prefix "$PREFIX" --buildtype "$BUILD_TYPE" --pkg-config-path "$LOCAL_PKGCONFIG_PATH")
 
@@ -163,6 +163,12 @@ test_all() {
       status=1
     fi
   done
+  local integration=plainroot-validation-state-integration
+  configure_and_build "$integration" "$ROOT_DIR/plainroot-validation/examples/state-integration"
+  printf '\n==> Test %s\n' "$integration"
+  if ! env LD_LIBRARY_PATH="$library_path" meson test --no-rebuild -C "$BUILD_ROOT/$integration" --print-errorlogs; then
+    status=1
+  fi
   return "$status"
 }
 

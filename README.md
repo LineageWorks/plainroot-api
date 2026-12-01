@@ -52,6 +52,10 @@ Meson build trees live in `build/`. `PLAINROOT_REBUILD=0` reuses a configured
 tree when running `build-if-needed` through another Plainroot root. Set
 `PLAINROOT_BUILD_ROOT`, `PLAINROOT_BUILD_TYPE`, `PLAINROOT_BUILD_JOBS`,
 `PLAINROOT_PREFIX`, or `PLAINROOT_STAGE_ROOT` to override local defaults.
+The API test suite also builds and tests the validation/state integration consumer
+against the workspace libraries. Toolkit uses GIO (`libgio-2.0`) for XDG portal
+requests and dispatches completions on the GLib event context.
+
 Workspace dependencies resolve through sibling Meson `meson-uninstalled`
 packages; the build does not require installing these libraries on the host.
 
