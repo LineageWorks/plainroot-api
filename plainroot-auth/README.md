@@ -23,7 +23,11 @@ The GitHub device API starts an interactive transaction with the public client
 ID of a GitHub App that has device authorization enabled. The caller shows the
 GitHub verification URL and code, then polls on a worker at the delay returned
 in the view. After the provider verifies the account, the device handle can
-perform GitHub operations until its access token expires.
+perform GitHub operations until its access token expires. A verified account
+can be saved to an OAuth profile in the keyring. Refreshes coordinate by
+profile across cooperating processes and record pending state before
+exchanging a rotating refresh token. An uncertain exchange or write leaves
+the pending marker in place and requires a fresh sign-in.
 
 Use `just test-project plainroot-auth` from the API workspace after enabling
 tests. The credential tests run on a private session bus and seed only

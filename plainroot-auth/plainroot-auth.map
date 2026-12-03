@@ -27,3 +27,8 @@ PLAINROOT_AUTH_0.3 {
     plainroot_auth_github_device_request_v1;
     plainroot_auth_github_device_destroy_v1;
 } PLAINROOT_AUTH_0.2;
+
+PLAINROOT_AUTH_0.4 {
+  global:
+    plainroot_auth_github_device_save_v1;
+} PLAINROOT_AUTH_0.3;

@@ -34,11 +34,15 @@ typedef enum plainroot_auth_result_v1 {
   PLAINROOT_AUTH_AUTHORIZATION_EXPIRED = 13,
   PLAINROOT_AUTH_AUTHORIZATION_DENIED = 14,
   PLAINROOT_AUTH_PROVIDER_ERROR = 15,
+  PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED = 16,
+  PLAINROOT_AUTH_PROFILE_BUSY = 17,
+  PLAINROOT_AUTH_ACCOUNT_MISMATCH = 18,
 } plainroot_auth_result_v1;
 
 typedef enum plainroot_auth_provider_v1 {
   PLAINROOT_AUTH_OPENAI_API_KEY = 1,
   PLAINROOT_AUTH_GITHUB_PAT = 2,
+  PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE = 3,
 } plainroot_auth_provider_v1;
 
 /* Open a local profile reference without keyring I/O. The name is copied
@@ -59,7 +63,8 @@ PLAINROOT_AUTH_API void plainroot_auth_operation_destroy_v1(plainroot_auth_opera
 /* Keyring calls block and belong on a worker thread. A null operation
  * disables caller cancellation. Probe reports presence without reading the
  * value. Probe, set and remove do not request interactive unlock. A cancelled
- * or failed in-flight write may have taken effect (OUTCOME_UNKNOWN). */
+ * or failed in-flight write may have taken effect (OUTCOME_UNKNOWN).
+ * Use the device authorization API to save a GitHub OAuth profile. */
 PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_probe_v1(
     const plainroot_auth_profile *profile, plainroot_auth_operation *operation);
 PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(

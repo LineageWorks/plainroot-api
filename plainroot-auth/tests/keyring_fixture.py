@@ -58,6 +58,8 @@ class Keyring:
         self.collection_locked = False
         self.unlock_calls = 0
         self.fail_write = False
+        self.fail_commit = False
+        self.on_pending = None
         self.interfaces = {}
         for kind, methods in METHODS.items():
             body = "".join(method(name, *signature) for name, signature in methods.items())
@@ -118,6 +120,16 @@ class Keyring:
             self.fail_write = False
             reply.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Synthetic failure before write")
             return
+        if name == "SetSecret" and self.items[path]["attributes"].get("xdg:schema") == "org.plainroot.Auth.Credential":
+            old = self.items[path]["value"].split(b"\n")
+            replacement = bytes(args[0][2]).split(b"\n")
+            if self.fail_commit and old[5] == b"1" and replacement[5] == b"0":
+                self.fail_commit = False
+                reply.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Synthetic rotation commit failure")
+                return
+            if self.on_pending and replacement[5] == b"1":
+                callback, self.on_pending = self.on_pending, None
+                GLib.idle_add(callback)
         if name == "OpenSession":
             if args[0] != "plain":
                 reply.return_dbus_error("org.freedesktop.DBus.Error.NotSupported", "Fixture supports plain")

@@ -12,6 +12,7 @@ struct plainroot_net_client {
 };
 
 static unsigned poll_count;
+static unsigned refresh_count;
 
 plainroot_net_result_v1 plainroot_net_client_create_v1(
     const plainroot_net_client_options_v1 *options, plainroot_net_client **out) {
@@ -67,6 +68,26 @@ plainroot_net_result_v1 plainroot_net_client_submit_v1(
           "\"verification_uri\":\"https://github.com/login/device\"}";
     }
   } else if (strcmp(options->url, "https://github.com/login/oauth/access_token") == 0) {
+    const char refresh_form[] = "client_id=fixture-app&grant_type=refresh_token&refresh_token=";
+    const size_t prefix_size = sizeof(refresh_form) - 1;
+    if (options->body_size > prefix_size && memcmp(options->body, refresh_form, prefix_size) == 0) {
+      const char *token = (const char *)options->body + prefix_size;
+      const size_t length = options->body_size - prefix_size;
+      if (strcmp(scenario, "no-refresh") == 0 ||
+          (strcmp(scenario, "refresh-once") == 0 && ++refresh_count != 1))
+        return PLAINROOT_NET_INVALID_ARGUMENT;
+      if (length == 12 && memcmp(token, "refresh-zero", 12) == 0) {
+        client->response = "{\"access_token\":\"test-access\",\"refresh_token\":\"refresh-next\","
+            "\"expires_in\":28800,\"refresh_token_expires_in\":15897600,\"token_type\":\"bearer\"}";
+      } else if (length == 12 && memcmp(token, "refresh-next", 12) == 0) {
+        client->response = "{\"access_token\":\"test-access\",\"refresh_token\":\"refresh-last\","
+            "\"expires_in\":28800,\"refresh_token_expires_in\":15897600,\"token_type\":\"bearer\"}";
+      } else {
+        return PLAINROOT_NET_INVALID_ARGUMENT;
+      }
+      *id = 1;
+      return PLAINROOT_NET_OK;
+    }
     const char form[] = "client_id=fixture-app&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3A"
                         "device_code&device_code=1234567890123456789012345678901234567890";
     if (strcmp(options->method, "POST") != 0 || options->body_size != sizeof(form) - 1 ||
@@ -83,14 +104,16 @@ plainroot_net_result_v1 plainroot_net_client_submit_v1(
       client->status = 400;
       client->response = "{\"error\":\"authorization_pending\"}";
     } else {
-      client->response = "{\"access_token\":\"test-access\",\"refresh_token\":\"test-refresh\","
-                         "\"token_type\":\"bearer\",\"expires_in\":28800}";
+      client->response = "{\"access_token\":\"test-access\",\"refresh_token\":\"refresh-zero\","
+                         "\"token_type\":\"bearer\",\"expires_in\":28800,\"refresh_token_expires_in\":15897600}";
     }
   } else if (strcmp(options->url, "https://api.github.com/user") == 0) {
     if (strcmp(options->method, "GET") != 0 ||
         !has_header(options, "Authorization", "Bearer test-access"))
       return PLAINROOT_NET_INVALID_ARGUMENT;
-    client->response = "{\"login\":\"github-fixture\",\"id\":12345}";
+    client->response = strcmp(scenario, "wrong-account") == 0
+        ? "{\"login\":\"other-fixture\",\"id\":99999}"
+        : "{\"login\":\"github-fixture\",\"id\":12345}";
   } else if (strcmp(options->url, "https://api.github.com/user/repos?sort=updated&per_page=30") == 0) {
     if (strcmp(options->method, "GET") != 0 ||
         !has_header(options, "Authorization", "Bearer test-access"))

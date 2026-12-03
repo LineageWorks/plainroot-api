@@ -1,6 +1,6 @@
 project(
   'plainroot-auth', ['c', 'cpp'],
-  version: '0.3.0',
+  version: '0.4.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -13,7 +13,7 @@ net = dependency('plainroot-net', version: '>= 0.1.0', method: 'pkg-config')
 json = dependency('jansson', method: 'pkg-config')
 public_inc = include_directories('include')
 auth_library = shared_library(
-  'plainroot-auth', ['src/auth.cpp', 'src/provider.cpp', 'src/github_device.cpp'],
+  'plainroot-auth', ['src/auth.cpp', 'src/provider.cpp', 'src/github_device.cpp', 'src/oauth_store.cpp'],
   include_directories: public_inc,
   dependencies: [gio, secret, net, json],
   cpp_args: ['-fvisibility-inlines-hidden'],
@@ -75,3 +75,13 @@ test('GitHub device authorization against a fake provider',
   args: [files('tests/run_device_tests.sh'), device_fixture, device_test],
   timeout: 15,
 )
+
+if python.found() and private_bus.found()
+  test('GitHub OAuth refresh rotation and recovery',
+    private_bus,
+    args: ['--', python, files('tests/oauth_keyring_fixture.py'), keyring_test, device_fixture],
+    env: ['XDG_DATA_HOME=' + no_activation, 'XDG_DATA_DIRS=' + no_activation,
+          'PYTHONDONTWRITEBYTECODE=1'],
+    timeout: 30,
+  )
+endif

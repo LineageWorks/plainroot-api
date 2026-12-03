@@ -45,6 +45,13 @@ PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_github_device_request
     plainroot_auth_provider_event_fn_v1 callback, void *user_data,
     plainroot_auth_operation *operation);
 
+/* Bind the confirmed GitHub account and its refresh grant to an OAuth
+ * profile. This call may run only after a successful poll. The caller owns
+ * the explicit save decision and can unlock the keyring before retrying. */
+PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_github_device_save_v1(
+    plainroot_auth_github_device *device, const plainroot_auth_profile *profile,
+    plainroot_auth_operation *operation);
+
 PLAINROOT_AUTH_API void plainroot_auth_github_device_destroy_v1(
     plainroot_auth_github_device *device);
 

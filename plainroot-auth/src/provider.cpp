@@ -1,3 +1,4 @@
+#include "oauth_store.hpp"
 #include "provider_internal.hpp"
 
 #include <plainroot/auth/provider.h>
@@ -125,6 +126,19 @@ plainroot_net_stream_action_v1 dispatch(const plainroot_net_event_v1* event, voi
   return PLAINROOT_NET_STREAM_CANCEL;
 }
 
+struct OAuthDelivery {
+  const plainroot_auth_profile* profile;
+  plainroot_auth_provider_event_fn_v1 callback;
+  void* user_data;
+};
+
+int dispatch_oauth(const plainroot_auth_provider_event_v1* event, void* data) {
+  const auto& delivery = *static_cast<OAuthDelivery*>(data);
+  if (event->kind == PLAINROOT_AUTH_PROVIDER_COMPLETE && event->http_status == 401)
+    plainroot::auth::invalidate_oauth_cache(*delivery.profile);
+  return delivery.callback(event, delivery.user_data);
+}
+
 bool write_all(int fd, std::string_view text) {
   while (!text.empty()) {
     const auto count = write(fd, text.data(), text.size());
@@ -208,14 +222,22 @@ plainroot_auth_result_v1 plainroot::auth::request_with_credential(
 extern "C" plainroot_auth_result_v1 plainroot_auth_provider_request_v1(
     const plainroot_auth_profile* profile, const plainroot_auth_provider_request_options_v1* options,
     plainroot_auth_provider_event_fn_v1 callback, void* user_data, plainroot_auth_operation* operation) {
-  if (profile == nullptr || checked_route(profile->provider, options, callback) == nullptr)
+  if (profile == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  const bool oauth = profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE;
+  const uint32_t routing_provider = oauth
+      ? static_cast<uint32_t>(PLAINROOT_AUTH_GITHUB_PAT) : profile->provider;
+  if (checked_route(routing_provider, options, callback) == nullptr)
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
 
   plainroot::auth::Secret credential;
-  const auto access = plainroot::auth::read_profile_secret(profile, operation, credential);
+  const auto access = oauth
+      ? plainroot::auth::github_oauth_access(*profile, operation, credential)
+      : plainroot::auth::read_profile_secret(profile, operation, credential);
   if (access != PLAINROOT_AUTH_OK) return access;
-  return plainroot::auth::request_with_credential(profile->provider, options, callback,
-                                                 user_data, operation, std::move(credential));
+  OAuthDelivery delivery{profile, callback, user_data};
+  return plainroot::auth::request_with_credential(
+      routing_provider, options, oauth ? dispatch_oauth : callback,
+      oauth ? &delivery : user_data, operation, std::move(credential));
 }
 
 extern "C" plainroot_auth_result_v1 plainroot_auth_github_git_config_v1(
@@ -232,6 +254,7 @@ extern "C" plainroot_auth_result_v1 plainroot_auth_github_git_config_v1(
   constexpr std::string_view username = "x-access-token:";
   std::array<char, username.size() + 1024> userpass{};
   const auto token = plainroot::auth::secret_bytes(credential);
+  if (!plainroot::auth::valid_credential(token)) return PLAINROOT_AUTH_INVALID_ARGUMENT;
   std::ranges::copy(username, userpass.begin());
   std::ranges::copy(token, userpass.begin() + username.size());
   const auto used = username.size() + token.size();

@@ -1,4 +1,4 @@
-#include "auth_internal.hpp"
+#include "oauth_store.hpp"
 
 #include <algorithm>
 #include <new>
@@ -15,6 +15,17 @@ constexpr SecretSchema kSchema{
     0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
 };
 
+constexpr SecretSchema kOAuthSchema{
+    "org.plainroot.Auth.Credential", SECRET_SCHEMA_NONE,
+    {{"provider", SECRET_SCHEMA_ATTRIBUTE_STRING},
+     {"profile", SECRET_SCHEMA_ATTRIBUTE_STRING}},
+    0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+};
+
+const SecretSchema* schema_for(uint32_t provider) {
+  return provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE ? &kOAuthSchema : &kSchema;
+}
+
 template <typename T>
 using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
 
@@ -22,10 +33,11 @@ void free_objects(GList* items) {
   g_list_free_full(items, g_object_unref);
 }
 
-const char* legacy_provider(uint32_t provider) {
+const char* provider_attribute(uint32_t provider) {
   switch (provider) {
     case PLAINROOT_AUTH_OPENAI_API_KEY: return "openai-api-key";
     case PLAINROOT_AUTH_GITHUB_PAT: return "github-personal-access-token";
+    case PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE: return "github-oauth-device";
     default: return nullptr;
   }
 }
@@ -64,9 +76,10 @@ struct Keyring {
     service.reset(secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr,
                                           SECRET_SERVICE_NONE, cancellable, &error));
     if (!service) return failure();
-    attributes.reset(secret_attributes_build(&kSchema, "provider", legacy_provider(profile->provider),
+    const auto* schema = schema_for(profile->provider);
+    attributes.reset(secret_attributes_build(schema, "provider", provider_attribute(profile->provider),
                                               "profile", profile->name.c_str(), nullptr));
-    matches.reset(secret_service_search_sync(service.get(), &kSchema, attributes.get(),
+    matches.reset(secret_service_search_sync(service.get(), schema, attributes.get(),
                                              SECRET_SEARCH_ALL, cancellable, &error));
     if (error != nullptr) return failure();
     if (!matches) return PLAINROOT_AUTH_MISSING;
@@ -119,9 +132,32 @@ plainroot_auth_result_v1 read_profile_secret(const plainroot_auth_profile* profi
     return keyring.failure();
   Secret loaded(secret_item_get_secret(keyring.item()));
   if (!loaded) return PLAINROOT_AUTH_STORE_UNAVAILABLE;
-  if (!valid_credential(secret_bytes(loaded))) return PLAINROOT_AUTH_INVALID_ARGUMENT;
   value = std::move(loaded);
   return PLAINROOT_AUTH_OK;
+}
+
+plainroot_auth_result_v1 write_profile_secret(const plainroot_auth_profile* profile,
+                                              const Secret& secret,
+                                              plainroot_auth_operation* operation) {
+  Keyring keyring(operation);
+  const auto found = keyring.find(profile);
+  if (found != PLAINROOT_AUTH_OK && found != PLAINROOT_AUTH_MISSING) return found;
+  if (keyring.error != nullptr) return keyring.failure();
+  if (found == PLAINROOT_AUTH_OK) {
+    return secret_item_set_secret_sync(keyring.item(), secret.get(),
+                                       keyring.cancellable, &keyring.error)
+        ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+  }
+  const auto collection = keyring.default_collection();
+  if (!collection) return keyring.failure();
+  if (secret_collection_get_locked(collection.get())) return PLAINROOT_AUTH_LOCKED;
+  const Object<SecretItem> created(
+      secret_item_create_sync(collection.get(), schema_for(profile->provider), keyring.attributes.get(),
+                             profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE
+                                  ? "Plainroot GitHub OAuth profile" : "Plainroot IDE provider credential", secret.get(),
+                             SECRET_ITEM_CREATE_REPLACE, keyring.cancellable, &keyring.error),
+      g_object_unref);
+  return created ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
 }
 
 bool operation_canceled(const plainroot_auth_operation* operation) {
@@ -136,7 +172,7 @@ plainroot_auth_result_v1 plainroot_auth_profile_open_v1(
     uint32_t provider, const char* name, size_t name_size, plainroot_auth_profile** out_profile) {
   if (out_profile == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
   *out_profile = nullptr;
-  const char* attribute = legacy_provider(provider);
+  const char* attribute = provider_attribute(provider);
   if (attribute == nullptr || name == nullptr || !valid_profile({name, name_size}))
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
   try {
@@ -177,29 +213,20 @@ plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(
     plainroot_auth_operation* operation) {
   if (profile == nullptr || value == nullptr || !plainroot::auth::valid_credential({value, value_size}))
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
-  Keyring keyring(operation);
-  const auto found = keyring.find(profile);
-  if (found != PLAINROOT_AUTH_OK && found != PLAINROOT_AUTH_MISSING) return found;
-  if (keyring.error != nullptr) return keyring.failure();
+  if (profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE)
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
   const plainroot::auth::Secret secret(secret_value_new(value, value_size, "text/plain"));
-  if (found == PLAINROOT_AUTH_OK) {
-    return secret_item_set_secret_sync(keyring.item(), secret.get(),
-                                       keyring.cancellable, &keyring.error)
-        ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
-  }
-  const auto collection = keyring.default_collection();
-  if (!collection) return keyring.failure();
-  if (secret_collection_get_locked(collection.get())) return PLAINROOT_AUTH_LOCKED;
-  const Object<SecretItem> created(
-      secret_item_create_sync(collection.get(), &kSchema, keyring.attributes.get(),
-                             "Plainroot IDE provider credential", secret.get(),
-                             SECRET_ITEM_CREATE_REPLACE, keyring.cancellable, &keyring.error),
-      g_object_unref);
-  return created ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+  return plainroot::auth::write_profile_secret(profile, secret, operation);
 }
 
 plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
     const plainroot_auth_profile* profile, plainroot_auth_operation* operation) {
+  plainroot::auth::OAuthProfileLock lock;
+  if (profile != nullptr && profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE) {
+    const auto acquired = lock.acquire(*profile, operation);
+    if (acquired != PLAINROOT_AUTH_OK) return acquired;
+    plainroot::auth::invalidate_oauth_cache(*profile);
+  }
   Keyring keyring(operation);
   const auto result = keyring.find(profile);
   if (result != PLAINROOT_AUTH_OK) return result;

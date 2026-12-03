@@ -11,4 +11,7 @@ plainroot_auth_result_v1 request_with_credential(
     plainroot_auth_provider_event_fn_v1 callback, void* user_data,
     plainroot_auth_operation* operation, Secret credential);
 
+plainroot_auth_result_v1 github_oauth_access(const plainroot_auth_profile& profile,
+                                            plainroot_auth_operation* operation, Secret& access);
+
 }  // namespace plainroot::auth

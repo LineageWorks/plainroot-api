@@ -1,3 +1,4 @@
+#include "oauth_store.hpp"
 #include "provider_internal.hpp"
 
 #include <plainroot/auth/github_device.h>
@@ -8,10 +9,17 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <limits>
 #include <new>
 #include <poll.h>
+#include <sys/random.h>
 
 using plainroot::auth::Secret;
+
+struct GitHubIdentity {
+  std::string login;
+  uint64_t account_id = 0;
+};
 
 struct plainroot_auth_github_device {
   std::string client_id;
@@ -22,8 +30,12 @@ struct plainroot_auth_github_device {
   int64_t interval = 0;
   Secret access;
   int64_t access_deadline = 0;
-  uint64_t account_id = 0;
-  std::string login;
+  Secret refresh;
+  int64_t refresh_expires = 0;
+  GitHubIdentity identity;
+  std::string save_target;
+  uint64_t save_base_generation = 0;
+  uint64_t save_generation = 0;
   plainroot_auth_result_v1 state = PLAINROOT_AUTH_AUTHORIZATION_PENDING;
 };
 
@@ -35,6 +47,7 @@ constexpr const char* kTokenUrl = "https://github.com/login/oauth/access_token";
 constexpr int64_t kSecond = G_USEC_PER_SEC;
 constexpr int64_t kMaxDeviceSeconds = 1800;
 constexpr int64_t kMaxAccessSeconds = 24 * 3600;
+constexpr int64_t kMaxRefreshSeconds = 366 * 24 * 3600;
 
 using Json = std::unique_ptr<json_t, decltype(&json_decref)>;
 
@@ -130,12 +143,6 @@ plainroot_auth_result_v1 post(const char* url, Form& form, plainroot_auth_operat
   return exchange.result;
 }
 
-bool valid_client_id(std::string_view id) {
-  return !id.empty() && id.size() <= 128 && std::ranges::all_of(id, [](unsigned char c) {
-    return g_ascii_isalnum(c) || c == '.' || c == '-' || c == '_';
-  });
-}
-
 bool valid_user_code(std::string_view code) {
   if (code.size() != 9 || code[4] != '-') return false;
   for (size_t index = 0; index < code.size(); index++) {
@@ -169,14 +176,17 @@ uint32_t seconds_left(int64_t timestamp, int64_t now) {
 plainroot_auth_result_v1 end(plainroot_auth_github_device& device, plainroot_auth_result_v1 result) {
   device.code.reset();
   device.user_code.clear();
-  if (result != PLAINROOT_AUTH_OK) device.access.reset();
+  if (result != PLAINROOT_AUTH_OK) {
+    device.access.reset();
+    device.refresh.reset();
+  }
   device.state = result;
   return result;
 }
 
 int find_account(const plainroot_auth_provider_event_v1* event, void* data) {
   if (event->kind != PLAINROOT_AUTH_PROVIDER_COMPLETE || event->http_status != 200) return 1;
-  auto& device = *static_cast<plainroot_auth_github_device*>(data);
+  auto& identity = *static_cast<GitHubIdentity*>(data);
   const auto response = parse(static_cast<const uint8_t*>(event->data), event->data_size);
   const auto login = text(response.get(), "login");
   const int64_t id = number(response.get(), "id");
@@ -184,27 +194,121 @@ int find_account(const plainroot_auth_provider_event_v1* event, void* data) {
       std::ranges::all_of(login, [](unsigned char c) {
         return g_ascii_isalnum(c) || c == '-' || c == '[' || c == ']';
       })) {
-    device.login.assign(login);
-    device.account_id = static_cast<uint64_t>(id);
+    identity.login.assign(login);
+    identity.account_id = static_cast<uint64_t>(id);
   }
   return 1;
 }
 
-plainroot_auth_result_v1 verify_account(plainroot_auth_github_device& device,
-                                         plainroot_auth_operation* operation) {
+plainroot_auth_result_v1 read_account(const Secret& access, GitHubIdentity& identity,
+                                     plainroot_auth_operation* operation) {
   const plainroot_auth_provider_request_options_v1 request{
       sizeof(request), PLAINROOT_AUTH_GITHUB_ACCOUNT, nullptr, 0};
   const auto result = plainroot::auth::request_with_credential(
-      PLAINROOT_AUTH_GITHUB_PAT, &request, find_account, &device, operation,
-      Secret(secret_value_ref(device.access.get())));
-  if (result == PLAINROOT_AUTH_OK && device.account_id != 0)
-    return end(device, PLAINROOT_AUTH_OK);
+      PLAINROOT_AUTH_GITHUB_PAT, &request, find_account, &identity, operation,
+      Secret(secret_value_ref(access.get())));
+  if (result == PLAINROOT_AUTH_OK && identity.account_id == 0)
+    return PLAINROOT_AUTH_PROVIDER_ERROR;
+  return result;
+}
+
+plainroot_auth_result_v1 verify_account(plainroot_auth_github_device& device,
+                                        plainroot_auth_operation* operation) {
+  const auto result = read_account(device.access, device.identity, operation);
   if (result == PLAINROOT_AUTH_NETWORK_ERROR || result == PLAINROOT_AUTH_CANCELLED)
     return result;
-  return end(device, PLAINROOT_AUTH_PROVIDER_ERROR);
+  return end(device, result);
+}
+
+struct TokenPair {
+  Secret access;
+  Secret refresh;
+  int64_t access_deadline = 0;
+  int64_t refresh_expires = 0;
+};
+
+bool read_tokens(const json_t* response, int64_t started, TokenPair& pair) {
+  const auto access = text(response, "access_token");
+  const auto refresh = text(response, "refresh_token");
+  const auto expires = number(response, "expires_in");
+  const auto refresh_expires = number(response, "refresh_token_expires_in");
+  if (text(response, "token_type") != "bearer" ||
+      !plainroot::auth::valid_credential(access) || !plainroot::auth::valid_credential(refresh) ||
+      expires <= 0 || expires > kMaxAccessSeconds ||
+      refresh_expires <= 0 || refresh_expires > kMaxRefreshSeconds)
+    return false;
+  pair.access.reset(secret_value_new(access.data(), access.size(), "text/plain"));
+  pair.refresh.reset(secret_value_new(refresh.data(), refresh.size(), "text/plain"));
+  pair.access_deadline = started + expires * kSecond;
+  pair.refresh_expires = g_get_real_time() / kSecond + refresh_expires;
+  return true;
+}
+
+bool new_generation(uint64_t& generation) {
+  ssize_t result;
+  do {
+    result = getrandom(&generation, sizeof(generation), 0);
+  } while (result < 0 && errno == EINTR);
+  return result == sizeof(generation) && generation != 0;
 }
 
 }  // namespace
+
+plainroot_auth_result_v1 plainroot::auth::github_oauth_access(
+    const plainroot_auth_profile& profile, plainroot_auth_operation* operation, Secret& access) {
+  try {
+    OAuthProfileLock lock;
+    const auto acquired = lock.acquire(profile, operation);
+    if (acquired != PLAINROOT_AUTH_OK) return acquired;
+    OAuthRecord record;
+    const auto read = read_oauth_record(profile, operation, record);
+    if (read != PLAINROOT_AUTH_OK) {
+      invalidate_oauth_cache(profile);
+      return read;
+    }
+    if (record.pending || record.refresh_expires <= g_get_real_time() / kSecond) {
+      invalidate_oauth_cache(profile);
+      return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    }
+    access = cached_oauth_access(profile, record);
+    if (access) return PLAINROOT_AUTH_OK;
+
+    Form form{"client_id=" + record.client_id + "&grant_type=refresh_token&refresh_token="};
+    if (!form_code(form, secret_bytes(record.refresh))) return PLAINROOT_AUTH_OUT_OF_MEMORY;
+    if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+    record.pending = true;
+    const auto pending = write_oauth_record(profile, nullptr, record);
+    if (pending != PLAINROOT_AUTH_OK) return pending;
+
+    // Once the pending state is durable, complete the bounded exchange and
+    // record its outcome even if the caller stops waiting.
+    const auto now = g_get_monotonic_time();
+    Exchange exchange;
+    const auto exchanged = post(kTokenUrl, form, nullptr, exchange);
+    TokenPair pair;
+    if (exchanged != PLAINROOT_AUTH_OK || exchange.status != 200 ||
+        !read_tokens(exchange.response.get(), now, pair) ||
+        secret_bytes(pair.refresh) == secret_bytes(record.refresh))
+      return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    GitHubIdentity identity;
+    if (read_account(pair.access, identity, nullptr) != PLAINROOT_AUTH_OK ||
+        identity.account_id != record.account_id)
+      return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+
+    if (!new_generation(record.generation)) return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    record.pending = false;
+    record.refresh = std::move(pair.refresh);
+    record.refresh_expires = pair.refresh_expires;
+    const auto stored = write_oauth_record(profile, nullptr, record);
+    if (stored != PLAINROOT_AUTH_OK) return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    cache_oauth_access(profile, record, pair.access, pair.access_deadline);
+    if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+    access = std::move(pair.access);
+    return PLAINROOT_AUTH_OK;
+  } catch (const std::bad_alloc&) {
+    return PLAINROOT_AUTH_OUT_OF_MEMORY;
+  }
+}
 
 extern "C" {
 
@@ -213,7 +317,7 @@ plainroot_auth_result_v1 plainroot_auth_github_device_begin_v1(
     plainroot_auth_github_device** out_device) {
   if (out_device == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
   *out_device = nullptr;
-  if (client_id == nullptr || !valid_client_id({client_id, client_id_size}))
+  if (client_id == nullptr || !plainroot::auth::valid_github_client_id({client_id, client_id_size}))
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
   try {
     auto device = std::make_unique<plainroot_auth_github_device>();
@@ -252,10 +356,10 @@ plainroot_auth_result_v1 plainroot_auth_github_device_get_view_v1(
   *out_view = {};
   out_view->struct_size = sizeof(*out_view);
   const int64_t now = g_get_monotonic_time();
-  out_view->github_account_id = device->account_id;
+  out_view->github_account_id = device->identity.account_id;
   if (device->state == PLAINROOT_AUTH_OK) {
     out_view->valid_for_seconds = seconds_left(device->access_deadline, now);
-    std::memcpy(out_view->login, device->login.data(), device->login.size());
+    std::memcpy(out_view->login, device->identity.login.data(), device->identity.login.size());
   } else if (device->access) {
     out_view->valid_for_seconds = seconds_left(device->access_deadline, now);
   } else if (device->code && device->state == PLAINROOT_AUTH_AUTHORIZATION_PENDING) {
@@ -303,13 +407,12 @@ plainroot_auth_result_v1 plainroot_auth_github_device_poll_v1(
     if (!error.empty() || exchange.status != 200)
       return end(*device, PLAINROOT_AUTH_PROVIDER_ERROR);
 
-    const auto token = text(response, "access_token");
-    const auto expires = number(response, "expires_in");
-    if (!plainroot::auth::valid_credential(token) || text(response, "token_type") != "bearer" ||
-        expires <= 0 || expires > kMaxAccessSeconds)
-      return end(*device, PLAINROOT_AUTH_PROVIDER_ERROR);
-    device->access.reset(secret_value_new(token.data(), token.size(), "text/plain"));
-    device->access_deadline = now + expires * kSecond;
+    TokenPair pair;
+    if (!read_tokens(response, now, pair)) return end(*device, PLAINROOT_AUTH_PROVIDER_ERROR);
+    device->access = std::move(pair.access);
+    device->refresh = std::move(pair.refresh);
+    device->access_deadline = pair.access_deadline;
+    device->refresh_expires = pair.refresh_expires;
     device->code.reset();
     device->user_code.clear();
     return verify_account(*device, operation);
@@ -332,6 +435,58 @@ plainroot_auth_result_v1 plainroot_auth_github_device_request_v1(
   return plainroot::auth::request_with_credential(
       PLAINROOT_AUTH_GITHUB_PAT, options, callback, user_data, operation,
       Secret(secret_value_ref(device->access.get())));
+}
+
+plainroot_auth_result_v1 plainroot_auth_github_device_save_v1(
+    plainroot_auth_github_device* device, const plainroot_auth_profile* profile,
+    plainroot_auth_operation* operation) {
+  if (device == nullptr || profile == nullptr || profile->provider != PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE)
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  if (device->state != PLAINROOT_AUTH_OK) return device->state;
+  if (!device->save_target.empty() && device->save_target != profile->name)
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  try {
+    plainroot::auth::OAuthProfileLock lock;
+    const auto acquired = lock.acquire(*profile, operation);
+    if (acquired != PLAINROOT_AUTH_OK) return acquired;
+    plainroot::auth::OAuthRecord previous;
+    const auto read = plainroot::auth::read_oauth_record(*profile, operation, previous);
+    if (read != PLAINROOT_AUTH_OK && read != PLAINROOT_AUTH_MISSING) return read;
+    if (read == PLAINROOT_AUTH_OK &&
+        (previous.account_id != device->identity.account_id || previous.client_id != device->client_id))
+      return PLAINROOT_AUTH_ACCOUNT_MISMATCH;
+    if (!device->refresh)
+      return read == PLAINROOT_AUTH_OK && !previous.pending
+          ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    if (device->refresh_expires <= g_get_real_time() / kSecond)
+      return PLAINROOT_AUTH_AUTHORIZATION_EXPIRED;
+
+    if (device->save_target.empty()) {
+      if (!new_generation(device->save_generation)) return PLAINROOT_AUTH_SYSTEM_ERROR;
+      device->save_base_generation = previous.generation;
+      device->save_target = profile->name;
+    }
+    if (read == PLAINROOT_AUTH_OK && !previous.pending && previous.generation == device->save_generation &&
+        plainroot::auth::secret_bytes(previous.refresh) == plainroot::auth::secret_bytes(device->refresh)) {
+      device->refresh.reset();
+      return PLAINROOT_AUTH_OK;
+    }
+    if (previous.generation != device->save_base_generation)
+      return PLAINROOT_AUTH_PROFILE_BUSY;
+    plainroot::auth::OAuthRecord record{
+        device->client_id, device->identity.account_id, device->save_generation, device->refresh_expires,
+        false, Secret(secret_value_ref(device->refresh.get()))};
+    if (plainroot::auth::operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+    const auto stored = plainroot::auth::write_oauth_record(*profile, nullptr, record);
+    if (stored == PLAINROOT_AUTH_OK) {
+      device->refresh.reset();
+      if (g_get_monotonic_time() < device->access_deadline)
+        plainroot::auth::cache_oauth_access(*profile, record, device->access, device->access_deadline);
+    }
+    return stored;
+  } catch (const std::bad_alloc&) {
+    return PLAINROOT_AUTH_OUT_OF_MEMORY;
+  }
 }
 
 void plainroot_auth_github_device_destroy_v1(plainroot_auth_github_device* device) {
