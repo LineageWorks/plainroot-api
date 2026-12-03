@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <new>
+#include <utility>
 
 namespace {
 
@@ -19,6 +20,14 @@ using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
 
 void free_objects(GList* items) {
   g_list_free_full(items, g_object_unref);
+}
+
+const char* legacy_provider(uint32_t provider) {
+  switch (provider) {
+    case PLAINROOT_AUTH_OPENAI_API_KEY: return "openai-api-key";
+    case PLAINROOT_AUTH_GITHUB_PAT: return "github-personal-access-token";
+    default: return nullptr;
+  }
 }
 
 struct Keyring {
@@ -55,7 +64,7 @@ struct Keyring {
     service.reset(secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr,
                                           SECRET_SERVICE_NONE, cancellable, &error));
     if (!service) return failure();
-    attributes.reset(secret_attributes_build(&kSchema, "provider", profile->provider_attribute,
+    attributes.reset(secret_attributes_build(&kSchema, "provider", legacy_provider(profile->provider),
                                               "profile", profile->name.c_str(), nullptr));
     matches.reset(secret_service_search_sync(service.get(), &kSchema, attributes.get(),
                                              SECRET_SEARCH_ALL, cancellable, &error));
@@ -76,14 +85,6 @@ struct Keyring {
   }
 };
 
-const char* legacy_provider(uint32_t provider) {
-  switch (provider) {
-    case PLAINROOT_AUTH_OPENAI_API_KEY: return "openai-api-key";
-    case PLAINROOT_AUTH_GITHUB_PAT: return "github-personal-access-token";
-    default: return nullptr;
-  }
-}
-
 bool valid_profile(std::string_view name) {
   return !name.empty() && name.size() <= 64 &&
       std::ranges::all_of(name, [](unsigned char c) {
@@ -100,6 +101,33 @@ bool valid_credential(std::string_view value) {
       std::ranges::all_of(value, [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
 }
 
+std::string_view secret_bytes(const Secret& value) {
+  if (!value) return {};
+  gsize size = 0;
+  const auto* bytes = secret_value_get(value.get(), &size);
+  return {bytes, size};
+}
+
+plainroot_auth_result_v1 read_profile_secret(const plainroot_auth_profile* profile,
+                                             plainroot_auth_operation* operation,
+                                             Secret& value) {
+  value.reset();
+  Keyring keyring(operation);
+  const auto result = keyring.find(profile);
+  if (result != PLAINROOT_AUTH_OK) return result;
+  if (!secret_item_load_secret_sync(keyring.item(), keyring.cancellable, &keyring.error))
+    return keyring.failure();
+  Secret loaded(secret_item_get_secret(keyring.item()));
+  if (!loaded) return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  if (!valid_credential(secret_bytes(loaded))) return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  value = std::move(loaded);
+  return PLAINROOT_AUTH_OK;
+}
+
+bool operation_canceled(const plainroot_auth_operation* operation) {
+  return operation != nullptr && g_cancellable_is_cancelled(operation->cancel);
+}
+
 }  // namespace plainroot::auth
 
 extern "C" {
@@ -112,7 +140,7 @@ plainroot_auth_result_v1 plainroot_auth_profile_open_v1(
   if (attribute == nullptr || name == nullptr || !valid_profile({name, name_size}))
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
   try {
-    *out_profile = new plainroot_auth_profile{attribute, std::string(name, name_size)};
+    *out_profile = new plainroot_auth_profile{provider, std::string(name, name_size)};
     return PLAINROOT_AUTH_OK;
   } catch (const std::bad_alloc&) {
     return PLAINROOT_AUTH_OUT_OF_MEMORY;

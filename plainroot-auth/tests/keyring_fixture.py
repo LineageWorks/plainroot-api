@@ -13,7 +13,7 @@ SESSION = ROOT + "/session/fixture"
 BUS_NAME = "org.freedesktop.secrets"
 SCHEMA = "org.plainroot.IDE.Credential"
 
-OK, MISSING, LOCKED, UNAVAILABLE, AMBIGUOUS, UNKNOWN = 0, 3, 4, 5, 7, 8
+OK, INVALID, MISSING, LOCKED, UNAVAILABLE, AMBIGUOUS, UNKNOWN = 0, 1, 3, 4, 5, 7, 8
 
 # Inputs and outputs for only the protocol methods used by the library.
 METHODS = {
@@ -21,10 +21,15 @@ METHODS = {
         "OpenSession": (("s", "v"), ("v", "o")),
         "ReadAlias": (("s",), ("o",)),
         "SearchItems": (("a{ss}",), ("ao", "ao")),
+        "GetSecrets": (("ao", "o"), ("a{o(oayays)}",)),
         "Unlock": (("ao",), ("ao", "o")),
     },
     "Collection": {"CreateItem": (("a{sv}", "(oayays)", "b"), ("o", "o"))},
-    "Item": {"SetSecret": (("(oayays)",), ()), "Delete": ((), ("o",))},
+    "Item": {
+        "SetSecret": (("(oayays)",), ()),
+        "GetSecret": (("o",), ("(oayays)",)),
+        "Delete": ((), ("o",)),
+    },
     "Session": {"Close": ((), ())},
 }
 PROPERTIES = {
@@ -144,6 +149,14 @@ class Keyring:
             else:
                 path = self.seed(attrs, bytes(payload[2]))
             result = GLib.Variant("(oo)", (path, "/"))
+        elif name == "GetSecrets":
+            assert args[1] == SESSION
+            result = GLib.Variant("(a{o(oayays)})", ({
+                item: (SESSION, [], self.items[item]["value"], "text/plain") for item in args[0]
+            },))
+        elif name == "GetSecret":
+            assert args[0] == SESSION and not self.items[path]["locked"]
+            result = GLib.Variant("((oayays))", ((SESSION, [], self.items[path]["value"], "text/plain"),))
         elif name == "SetSecret":
             assert args[0][0] == SESSION and not self.items[path]["locked"]
             self.items[path]["value"] = bytes(args[0][2])
@@ -198,6 +211,8 @@ def run(binary):
     call(OK, "github", "default", "unlock")
     assert keyring.unlock_calls == 1
     call(OK, "github", "default", "probe")
+    call(INVALID, "openai", "default", "git-config")
+    call(OK, "github", "default", "git-config")
 
     duplicate = keyring.seed(github_attrs, b"other-value", locked=True)
     call(AMBIGUOUS, "github", "default", "probe")

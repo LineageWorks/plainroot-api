@@ -7,8 +7,11 @@ GIO privately. Applications can build without linking this optional library.
 The initial profile types resolve existing GitHub PAT and OpenAI API-key items
 in place by the IDE schema, provider and profile name. Lookup also finds locked
 items and distinguishes ambiguous matches. New items use the same schema so
-old IDE builds can still resolve them. The API exposes credential presence and
-lifecycle operations. Secret values remain in the keyring on a probe.
+old IDE builds can still resolve them. Probing reports credential presence and leaves the value in the keyring.
+Provider operations attach authorization only to their fixed destinations.
+OpenAI Responses and GitHub account lookup deliver response events without
+returning the credential. A reviewed GitHub push can request a sealed Git
+configuration descriptor with its authorization scoped to GitHub.
 
 Run probe, save and removal on a worker. They perform no implicit keyring
 unlock. On a locked result, offer the user an explicit unlock and try the

@@ -27,6 +27,9 @@ typedef enum plainroot_auth_result_v1 {
   PLAINROOT_AUTH_CANCELLED = 6,
   PLAINROOT_AUTH_AMBIGUOUS = 7,
   PLAINROOT_AUTH_OUTCOME_UNKNOWN = 8,
+  PLAINROOT_AUTH_NETWORK_ERROR = 9,
+  PLAINROOT_AUTH_RESPONSE_TOO_LARGE = 10,
+  PLAINROOT_AUTH_SYSTEM_ERROR = 11,
 } plainroot_auth_result_v1;
 
 typedef enum plainroot_auth_provider_v1 {

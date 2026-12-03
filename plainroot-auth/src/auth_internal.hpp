@@ -9,7 +9,7 @@
 #include <string_view>
 
 struct plainroot_auth_profile {
-  const char* provider_attribute;
+  uint32_t provider;
   std::string name;
 };
 
@@ -25,4 +25,9 @@ struct SecretDeleter {
 using Secret = std::unique_ptr<SecretValue, SecretDeleter>;
 
 bool valid_credential(std::string_view value);
+std::string_view secret_bytes(const Secret& value);
+plainroot_auth_result_v1 read_profile_secret(const plainroot_auth_profile* profile,
+                                             plainroot_auth_operation* operation,
+                                             Secret& value);
+bool operation_canceled(const plainroot_auth_operation* operation);
 }  // namespace plainroot::auth

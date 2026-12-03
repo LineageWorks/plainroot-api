@@ -12,3 +12,9 @@ PLAINROOT_AUTH_0.1 {
   local:
     *;
 };
+
+PLAINROOT_AUTH_0.2 {
+  global:
+    plainroot_auth_provider_request_v1;
+    plainroot_auth_github_git_config_v1;
+} PLAINROOT_AUTH_0.1;
