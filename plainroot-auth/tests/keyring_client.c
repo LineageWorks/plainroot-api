@@ -175,10 +175,19 @@ int main(int argc, char **argv) {
     result = plainroot_auth_profile_probe_v1(profile, NULL);
   } else if (strcmp(argv[3], "unlock") == 0) {
     result = plainroot_auth_profile_unlock_v1(profile, NULL);
-  } else if (strcmp(argv[3], "remove") == 0) {
-    result = plainroot_auth_profile_remove_credential_v1(profile, NULL);
-  } else if (argc == 5 && strcmp(argv[3], "save") == 0) {
-    result = plainroot_auth_profile_set_credential_v1(profile, argv[4], strlen(argv[4]), NULL);
+  } else if (strcmp(argv[3], "remove") == 0 || strcmp(argv[3], "remove-interactive") == 0) {
+    const int interactive = strcmp(argv[3], "remove-interactive") == 0;
+    plainroot_auth_operation *operation = interactive ? plainroot_auth_operation_create_interactive_v1() : NULL;
+    result = !interactive || operation ? plainroot_auth_profile_remove_credential_v1(profile, operation)
+                                       : PLAINROOT_AUTH_OUT_OF_MEMORY;
+    plainroot_auth_operation_destroy_v1(operation);
+  } else if (argc == 5 && (strcmp(argv[3], "save") == 0 || strcmp(argv[3], "save-interactive") == 0)) {
+    const int interactive = strcmp(argv[3], "save-interactive") == 0;
+    plainroot_auth_operation *operation = interactive ? plainroot_auth_operation_create_interactive_v1() : NULL;
+    result = !interactive || operation
+        ? plainroot_auth_profile_set_credential_v1(profile, argv[4], strlen(argv[4]), operation)
+        : PLAINROOT_AUTH_OUT_OF_MEMORY;
+    plainroot_auth_operation_destroy_v1(operation);
   } else {
     plainroot_auth_profile_destroy_v1(profile);
     return EXIT_FAILURE;

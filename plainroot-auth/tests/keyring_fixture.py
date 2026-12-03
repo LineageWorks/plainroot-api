@@ -21,6 +21,7 @@ METHODS = {
     "Service": {
         "OpenSession": (("s", "v"), ("v", "o")),
         "ReadAlias": (("s",), ("o",)),
+        "CreateCollection": (("a{sv}", "s"), ("o", "o")),
         "SearchItems": (("a{ss}",), ("ao", "ao")),
         "GetSecrets": (("ao", "o"), ("a{o(oayays)}",)),
         "Unlock": (("ao",), ("ao", "o")),
@@ -32,6 +33,7 @@ METHODS = {
         "Delete": ((), ("o",)),
     },
     "Session": {"Close": ((), ())},
+    "Prompt": {"Prompt": (("s",), ()), "Dismiss": ((), ())},
 }
 PROPERTIES = {
     "Service": {"Collections": "ao"},
@@ -57,6 +59,12 @@ class Keyring:
         self.items = {}
         self.next_item = 0
         self.collection_locked = False
+        self.has_default = True
+        self.confirm_mutation = None
+        self.dismiss_confirmation = False
+        self.prompt_calls = 0
+        self.pending_prompts = {}
+        self.next_prompt = 0
         self.unlock_calls = 0
         self.fail_write = False
         self.lose_reply = None
@@ -70,6 +78,8 @@ class Keyring:
             body = "".join(method(name, *signature) for name, signature in methods.items())
             for name, signature in PROPERTIES.get(kind, {}).items():
                 body += f'<property name="{name}" type="{signature}" access="read"/>'
+            if kind == "Prompt":
+                body += '<signal name="Completed"><arg type="b"/><arg type="v"/></signal>'
             xml = f'<node><interface name="org.freedesktop.Secret.{kind}">{body}</interface></node>'
             self.interfaces[kind] = Gio.DBusNodeInfo.new_for_xml(xml)
         self.register(ROOT, "Service")
@@ -103,7 +113,7 @@ class Keyring:
 
     def property(self, _bus, _sender, path, _interface, name):
         if name == "Collections":
-            return GLib.Variant("ao", [COLLECTION])
+            return GLib.Variant("ao", [COLLECTION] if self.has_default else [])
         if name == "Items":
             return GLib.Variant("ao", list(self.items))
         if name == "Locked":
@@ -118,6 +128,37 @@ class Keyring:
     def search(self, attrs):
         return [path for path, item in self.items.items()
                 if all(item["attributes"].get(key) == value for key, value in attrs.items())]
+
+    def prompt(self, perform):
+        self.next_prompt += 1
+        path = f"{ROOT}/prompt/{self.next_prompt}"
+        self.register(path, "Prompt")
+        self.pending_prompts[path] = perform
+        return path
+
+    def create_collection(self):
+        self.has_default = True
+        return COLLECTION
+
+    def create_item(self, properties, value, replace):
+        attributes = properties["org.freedesktop.Secret.Item.Attributes"]
+        assert value[0] == SESSION
+        matches = self.search(attributes) if replace else []
+        if matches:
+            path = matches[0]
+            self.items[path]["value"] = bytes(value[2])
+            return path
+        return self.seed(attributes, bytes(value[2]))
+
+    def delete_item(self, path):
+        del self.items[path]
+        return "/"
+
+    def prompt_completed(self, path, perform, dismissed):
+        result = "/" if dismissed else perform()
+        self.bus.emit_signal(None, path, "org.freedesktop.Secret.Prompt", "Completed",
+                             GLib.Variant("(bv)", (dismissed, GLib.Variant("o", result))))
+        return GLib.SOURCE_REMOVE
 
     def call(self, _bus, _sender, path, _interface, name, parameters, reply):
         args = parameters.unpack()
@@ -150,7 +191,18 @@ class Keyring:
         elif name == "Close":
             result = GLib.Variant("()", ())
         elif name == "ReadAlias":
-            result = GLib.Variant("(o)", (COLLECTION,))
+            result = GLib.Variant("(o)", (COLLECTION if self.has_default else "/",))
+        elif name == "CreateCollection":
+            assert args[1] == "default"
+            result = GLib.Variant("(oo)", ("/", self.prompt(self.create_collection)))
+        elif name == "Prompt":
+            self.prompt_calls += 1
+            callback = self.pending_prompts.pop(path)
+            GLib.idle_add(self.prompt_completed, path, callback, self.dismiss_confirmation)
+            result = GLib.Variant("()", ())
+        elif name == "Dismiss":
+            self.pending_prompts.pop(path, None)
+            result = GLib.Variant("()", ())
         elif name == "SearchItems":
             matches = self.search(args[0])
             locked = [path for path in matches if self.collection_locked or self.items[path]["locked"]]
@@ -166,16 +218,10 @@ class Keyring:
                         self.items[target]["locked"] = False
                 result = GLib.Variant("(aoo)", (args[0], "/"))
         elif name == "CreateItem":
-            values, payload, replace = args
-            attrs = values["org.freedesktop.Secret.Item.Attributes"]
-            assert payload[0] == SESSION
-            matches = self.search(attrs) if replace else []
-            if matches:
-                path = matches[0]
-                self.items[path]["value"] = bytes(payload[2])
+            if self.confirm_mutation == "create":
+                result = GLib.Variant("(oo)", ("/", self.prompt(lambda: self.create_item(*args))))
             else:
-                path = self.seed(attrs, bytes(payload[2]))
-            result = GLib.Variant("(oo)", (path, "/"))
+                result = GLib.Variant("(oo)", (self.create_item(*args), "/"))
         elif name == "GetSecrets":
             assert args[1] == SESSION
             result = GLib.Variant("(a{o(oayays)})", ({
@@ -189,8 +235,10 @@ class Keyring:
             self.items[path]["value"] = bytes(args[0][2])
             result = GLib.Variant("()", ())
         elif name == "Delete":
-            del self.items[path]
-            result = GLib.Variant("(o)", ("/",))
+            prompt = self.prompt(lambda: self.delete_item(path)) if self.confirm_mutation == "delete" else "/"
+            if prompt == "/":
+                self.delete_item(path)
+            result = GLib.Variant("(o)", (prompt,))
         else:
             raise AssertionError(name)
         if self.lose_reply == name:
@@ -233,6 +281,30 @@ def run(binary, fixture):
         check_client(binary, expected, *args, fixture=fixture if scenario else None, scenario=scenario)
     call(UNAVAILABLE, "github", "default", "probe")
     keyring = Keyring()
+    keyring.has_default = False
+    call(19, "openai", "first-run", "save", "first-token")
+    assert not keyring.has_default and not keyring.items and keyring.prompt_calls == 0
+    call(OK, "openai", "first-run", "save-interactive", "first-token")
+    assert keyring.has_default and keyring.prompt_calls == 1
+    call(OK, "openai", "first-run", "remove")
+
+    keyring.confirm_mutation = "create"
+    call(19, "openai", "confirmation", "save", "consent-token")
+    assert not keyring.items and keyring.prompt_calls == 1
+    call(OK, "openai", "confirmation", "save-interactive", "consent-token")
+    assert len(keyring.items) == 1 and keyring.prompt_calls == 2
+
+    keyring.confirm_mutation = "delete"
+    call(19, "openai", "confirmation", "remove")
+    assert len(keyring.items) == 1 and keyring.prompt_calls == 2
+    keyring.dismiss_confirmation = True
+    call(6, "openai", "confirmation", "remove-interactive")
+    assert len(keyring.items) == 1 and keyring.prompt_calls == 3
+    keyring.dismiss_confirmation = False
+    call(OK, "openai", "confirmation", "remove-interactive")
+    assert not keyring.items and keyring.prompt_calls == 4
+    keyring.confirm_mutation = None
+
     openai_attrs = attributes("openai-api-key", "default")
     github_attrs = attributes("github-personal-access-token", "default")
     old_openai = keyring.seed(openai_attrs, b"legacy-openai")

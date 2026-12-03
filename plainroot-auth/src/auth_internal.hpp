@@ -15,6 +15,7 @@ struct plainroot_auth_profile {
 
 struct plainroot_auth_operation {
   GCancellable* cancel;
+  bool allow_keyring_prompts;
 };
 
 namespace plainroot::auth {

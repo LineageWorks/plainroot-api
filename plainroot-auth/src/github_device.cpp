@@ -485,7 +485,7 @@ plainroot_auth_result_v1 plainroot_auth_github_device_save_v1(
         device->client_id, device->identity.account_id, device->save_generation, device->refresh_expires,
         false, Secret(secret_value_ref(device->refresh.get()))};
     if (plainroot::auth::operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
-    const auto stored = plainroot::auth::write_oauth_record(*profile, nullptr, record);
+    const auto stored = plainroot::auth::write_oauth_record(*profile, operation, record);
     if (stored == PLAINROOT_AUTH_OK) {
       device->refresh.reset();
       if (g_get_monotonic_time() < device->access_deadline)

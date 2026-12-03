@@ -13,11 +13,15 @@ OpenAI Responses and GitHub account lookup deliver response events without
 returning the credential. A reviewed GitHub push can request a sealed Git
 configuration descriptor with its authorization scoped to GitHub.
 
-Run probe, save and removal on a worker. They perform no implicit keyring
-unlock. On a locked result, offer the user an explicit unlock and try the
-operation again. A service outage preserves the profile name. An uncertain
-write requires reconciliation before reporting success or retrying. The
-caller can cancel a worker operation through its opaque cancellation handle.
+Run keyring access on a worker. Reads and OAuth refresh stay silent. For a
+user-initiated save or removal, create an interactive operation with
+`plainroot_auth_operation_create_interactive_v1`. This lets the desktop
+keyring show any required confirmation or initialize its default collection
+on the first save. A noninteractive mutation returns
+`PLAINROOT_AUTH_INTERACTION_REQUIRED` when it needs confirmation. On a
+locked result, offer an explicit unlock and retry. A service outage
+preserves the profile, and an uncertain write requires reconciliation
+before reporting success.
 
 Inspect a profile with `plainroot_auth_profile_get_view_v1`. It returns the
 local name, the REST origin, connector capabilities and the keyring state. A
