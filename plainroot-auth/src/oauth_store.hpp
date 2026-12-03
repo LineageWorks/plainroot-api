@@ -25,9 +25,24 @@ struct OAuthRecord {
   int64_t refresh_expires = 0;
   bool pending = false;
   Secret refresh;
+  bool generation_required = false;
 };
 
 bool valid_github_client_id(std::string_view id);
+
+struct OAuthGeneration {
+  uint64_t value = 0;
+  bool removed = false;
+  bool operator==(const OAuthGeneration&) const = default;
+};
+
+bool new_oauth_generation(uint64_t& generation);
+plainroot_auth_result_v1 read_oauth_generation(const plainroot_auth_profile& profile,
+                                              OAuthGeneration& generation);
+plainroot_auth_result_v1 check_oauth_generation(const plainroot_auth_profile& profile,
+                                               const OAuthRecord& record);
+plainroot_auth_result_v1 write_oauth_generation(const plainroot_auth_profile& profile,
+                                               OAuthGeneration generation);
 
 plainroot_auth_result_v1 read_oauth_record(const plainroot_auth_profile& profile,
                                           plainroot_auth_operation* operation,

@@ -12,7 +12,6 @@
 #include <limits>
 #include <new>
 #include <poll.h>
-#include <sys/random.h>
 
 using plainroot::auth::Secret;
 
@@ -35,6 +34,7 @@ struct plainroot_auth_github_device {
   GitHubIdentity identity;
   std::string save_target;
   uint64_t save_base_generation = 0;
+  plainroot::auth::OAuthGeneration save_base_expected_generation;
   uint64_t save_generation = 0;
   plainroot_auth_result_v1 state = PLAINROOT_AUTH_AUTHORIZATION_PENDING;
 };
@@ -246,14 +246,6 @@ bool read_tokens(const json_t* response, int64_t started, TokenPair& pair) {
   return true;
 }
 
-bool new_generation(uint64_t& generation) {
-  ssize_t result;
-  do {
-    result = getrandom(&generation, sizeof(generation), 0);
-  } while (result < 0 && errno == EINTR);
-  return result == sizeof(generation) && generation != 0;
-}
-
 }  // namespace
 
 plainroot_auth_result_v1 plainroot::auth::github_oauth_access(
@@ -272,25 +264,39 @@ plainroot_auth_result_v1 plainroot::auth::github_oauth_access(
       invalidate_oauth_cache(profile);
       return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
     }
+    const auto generation = check_oauth_generation(profile, record);
+    if (generation != PLAINROOT_AUTH_OK) {
+      invalidate_oauth_cache(profile);
+      return generation;
+    }
     access = cached_oauth_access(profile, record);
     if (access) return PLAINROOT_AUTH_OK;
 
     Form form{"client_id=" + record.client_id + "&grant_type=refresh_token&refresh_token="};
     if (!form_code(form, secret_bytes(record.refresh))) return PLAINROOT_AUTH_OUT_OF_MEMORY;
     if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+    uint64_t next_generation = 0;
+    if (!new_oauth_generation(next_generation) || next_generation == record.generation)
+      return PLAINROOT_AUTH_SYSTEM_ERROR;
+    const auto reserved = write_oauth_generation(profile, {next_generation});
+    if (reserved != PLAINROOT_AUTH_OK) return reserved;
     record.pending = true;
     const auto pending = write_oauth_record(profile, nullptr, record);
-    if (pending != PLAINROOT_AUTH_OK) return pending;
+    if (pending != PLAINROOT_AUTH_OK) {
+      return write_oauth_generation(profile, {record.generation}) == PLAINROOT_AUTH_OK
+          ? pending : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    }
 
-    // Once the pending state is durable, complete the bounded exchange and
-    // record its outcome even if the caller stops waiting.
+    // The expected generation now prevents reusing the old grant. Record the
+    // bounded exchange's outcome even if the caller stops waiting.
     const auto now = g_get_monotonic_time();
     Exchange exchange;
     const auto exchanged = post(kTokenUrl, form, nullptr, exchange);
     if (!exchange.submitted) {
       // A rejected local submission cannot have consumed the old grant.
       record.pending = false;
-      return write_oauth_record(profile, nullptr, record) == PLAINROOT_AUTH_OK
+      return write_oauth_record(profile, nullptr, record) == PLAINROOT_AUTH_OK &&
+          write_oauth_generation(profile, {record.generation}) == PLAINROOT_AUTH_OK
           ? exchanged : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
     }
     TokenPair pair;
@@ -303,7 +309,7 @@ plainroot_auth_result_v1 plainroot::auth::github_oauth_access(
         identity.account_id != record.account_id)
       return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
 
-    if (!new_generation(record.generation)) return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    record.generation = next_generation;
     record.pending = false;
     record.refresh = std::move(pair.refresh);
     record.refresh_expires = pair.refresh_expires;
@@ -460,38 +466,59 @@ plainroot_auth_result_v1 plainroot_auth_github_device_save_v1(
     plainroot::auth::OAuthRecord previous;
     const auto read = plainroot::auth::read_oauth_record(*profile, operation, previous);
     if (read != PLAINROOT_AUTH_OK && read != PLAINROOT_AUTH_MISSING) return read;
-    if (read == PLAINROOT_AUTH_OK &&
+    plainroot::auth::OAuthGeneration expected;
+    const auto read_expected = plainroot::auth::read_oauth_generation(*profile, expected);
+    if (read_expected == PLAINROOT_AUTH_MISSING) expected = {previous.generation};
+    else if (read_expected != PLAINROOT_AUTH_OK) return read_expected;
+    if (read == PLAINROOT_AUTH_OK && !expected.removed &&
         (previous.account_id != device->identity.account_id || previous.client_id != device->client_id))
       return PLAINROOT_AUTH_ACCOUNT_MISMATCH;
-    if (!device->refresh)
-      return read == PLAINROOT_AUTH_OK && !previous.pending
+    if (!device->refresh) {
+      return read == PLAINROOT_AUTH_OK && !previous.pending &&
+          (!previous.generation_required || read_expected == PLAINROOT_AUTH_OK) &&
+          expected == plainroot::auth::OAuthGeneration{previous.generation}
           ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    }
     if (device->refresh_expires <= g_get_real_time() / kSecond)
       return PLAINROOT_AUTH_AUTHORIZATION_EXPIRED;
 
     if (device->save_target.empty()) {
-      if (!new_generation(device->save_generation)) return PLAINROOT_AUTH_SYSTEM_ERROR;
+      if (!plainroot::auth::new_oauth_generation(device->save_generation) ||
+          device->save_generation == expected.value ||
+          device->save_generation == previous.generation)
+        return PLAINROOT_AUTH_SYSTEM_ERROR;
       device->save_base_generation = previous.generation;
+      device->save_base_expected_generation = expected;
       device->save_target = profile->name;
     }
+    const plainroot::auth::OAuthGeneration saving{device->save_generation};
     if (read == PLAINROOT_AUTH_OK && !previous.pending && previous.generation == device->save_generation &&
+        read_expected == PLAINROOT_AUTH_OK && expected == saving &&
         plainroot::auth::secret_bytes(previous.refresh) == plainroot::auth::secret_bytes(device->refresh)) {
       device->refresh.reset();
       return PLAINROOT_AUTH_OK;
     }
-    if (previous.generation != device->save_base_generation)
+    if (previous.generation != device->save_base_generation ||
+        (expected != device->save_base_expected_generation && expected != saving))
       return PLAINROOT_AUTH_PROFILE_BUSY;
     plainroot::auth::OAuthRecord record{
         device->client_id, device->identity.account_id, device->save_generation, device->refresh_expires,
         false, Secret(secret_value_ref(device->refresh.get()))};
     if (plainroot::auth::operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+    const auto registered = plainroot::auth::write_oauth_generation(*profile, saving);
+    if (registered != PLAINROOT_AUTH_OK) return registered;
     const auto stored = plainroot::auth::write_oauth_record(*profile, operation, record);
-    if (stored == PLAINROOT_AUTH_OK) {
-      device->refresh.reset();
-      if (g_get_monotonic_time() < device->access_deadline)
-        plainroot::auth::cache_oauth_access(*profile, record, device->access, device->access_deadline);
+    if (stored != PLAINROOT_AUTH_OK) {
+      if (stored != PLAINROOT_AUTH_OUTCOME_UNKNOWN &&
+          plainroot::auth::write_oauth_generation(*profile, device->save_base_expected_generation) !=
+              PLAINROOT_AUTH_OK)
+        return PLAINROOT_AUTH_OUTCOME_UNKNOWN;
+      return stored;
     }
-    return stored;
+    device->refresh.reset();
+    if (g_get_monotonic_time() < device->access_deadline)
+      plainroot::auth::cache_oauth_access(*profile, record, device->access, device->access_deadline);
+    return PLAINROOT_AUTH_OK;
   } catch (const std::bad_alloc&) {
     return PLAINROOT_AUTH_OUT_OF_MEMORY;
   }

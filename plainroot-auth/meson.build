@@ -1,6 +1,6 @@
 project(
   'plainroot-auth', ['c', 'cpp'],
-  version: '0.6.0',
+  version: '0.6.1',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',

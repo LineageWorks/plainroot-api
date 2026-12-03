@@ -35,8 +35,11 @@ in the view. After the provider verifies the account, the device handle can
 perform GitHub operations until its access token expires. A verified account
 can be saved to an OAuth profile in the keyring. Refreshes coordinate by
 profile across cooperating processes and record pending state before
-exchanging a rotating refresh token. An uncertain exchange or write leaves
-the pending marker in place and requires a fresh sign-in.
+exchanging a rotating refresh token. Auth also records the expected
+generation or completed removal under `$XDG_STATE_HOME/plainroot/auth`
+(`~/.local/state/plainroot/auth` by default). Those files contain generation
+identifiers only. If the keyring rolls back a write or an exchange has an
+uncertain outcome, Auth requires a fresh sign-in before using the profile.
 
 Use `just test-project plainroot-auth` from the API workspace after enabling
 tests. The credential tests run on a private session bus and seed only

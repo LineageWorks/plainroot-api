@@ -8,13 +8,14 @@
 #include <fcntl.h>
 #include <mutex>
 #include <sys/file.h>
+#include <sys/random.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 namespace plainroot::auth {
 namespace {
 
-constexpr std::string_view kRecordVersion = "1";
+constexpr std::string_view kRecordVersion = "2";
 constexpr int64_t kLockWaitUs = 2 * G_USEC_PER_SEC;
 constexpr size_t kCacheCapacity = 16;
 
@@ -59,12 +60,38 @@ bool unsigned_number(std::string_view text, T& out) {
   return result.ec == std::errc{} && result.ptr == text.data() + text.size() && out > 0;
 }
 
+std::string state_directory() {
+  const char* state = g_getenv("XDG_STATE_HOME");
+  if (state != nullptr && state[0] == '/') return state;
+  return std::string(g_get_home_dir()) + "/.local/state";
+}
+
+std::string generation_filename(const plainroot_auth_profile& profile) {
+  return "github-" + profile.name + ".generation";
+}
+
+bool sync_directory(const std::string& path) {
+  const int fd = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) return false;
+  const bool synced = fsync(fd) == 0;
+  close(fd);
+  return synced;
+}
+
 }  // namespace
 
 bool valid_github_client_id(std::string_view id) {
   return !id.empty() && id.size() <= 128 && std::ranges::all_of(id, [](unsigned char c) {
     return g_ascii_isalnum(c) || c == '.' || c == '-' || c == '_';
   });
+}
+
+bool new_oauth_generation(uint64_t& generation) {
+  ssize_t result;
+  do {
+    result = getrandom(&generation, sizeof(generation), 0);
+  } while (result < 0 && errno == EINTR);
+  return result == sizeof(generation) && generation != 0;
 }
 
 OAuthProfileLock::~OAuthProfileLock() {
@@ -111,6 +138,75 @@ plainroot_auth_result_v1 OAuthProfileLock::acquire(const plainroot_auth_profile&
   return operation_canceled(operation) ? PLAINROOT_AUTH_CANCELLED : PLAINROOT_AUTH_OK;
 }
 
+plainroot_auth_result_v1 read_oauth_generation(const plainroot_auth_profile& profile,
+                                              OAuthGeneration& generation) {
+  const auto path = state_directory() + "/plainroot/auth";
+  const auto filename = generation_filename(profile);
+  const int directory = open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (directory < 0 && errno == ENOENT) return PLAINROOT_AUTH_MISSING;
+  if (!secure_owner(directory, S_IFDIR, 0700)) {
+    if (directory >= 0) close(directory);
+    return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  }
+  const int fd = openat(directory, filename.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  const int open_error = errno;
+  close(directory);
+  if (fd < 0 && open_error == ENOENT) return PLAINROOT_AUTH_MISSING;
+  if (!secure_owner(fd, S_IFREG, 0600)) {
+    if (fd >= 0) close(fd);
+    return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  }
+
+  char buffer[23];  // An optional removal marker, twenty digits, a newline, and room for overflow.
+  ssize_t size;
+  do {
+    size = read(fd, buffer, sizeof(buffer));
+  } while (size < 0 && errno == EINTR);
+  close(fd);
+  if (size < 0) return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  if (size < 2 || size >= static_cast<ssize_t>(sizeof(buffer)) || buffer[size - 1] != '\n')
+    return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  generation.removed = buffer[0] == '-';
+  const char* start = buffer + generation.removed;
+  const auto end = buffer + size - 1;
+  const auto parsed = std::from_chars(start, end, generation.value);
+  return parsed.ec == std::errc{} && parsed.ptr == end ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_STORE_UNAVAILABLE;
+}
+
+plainroot_auth_result_v1 check_oauth_generation(const plainroot_auth_profile& profile,
+                                               const OAuthRecord& record) {
+  OAuthGeneration expected;
+  const auto result = read_oauth_generation(profile, expected);
+  // Older profiles gain an expected generation on their next mutation.
+  if (result == PLAINROOT_AUTH_MISSING)
+    return record.generation_required ? PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED : PLAINROOT_AUTH_OK;
+  if (result != PLAINROOT_AUTH_OK) return result;
+  return expected == OAuthGeneration{record.generation}
+      ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+}
+
+plainroot_auth_result_v1 write_oauth_generation(const plainroot_auth_profile& profile,
+                                               OAuthGeneration generation) {
+  const auto state = state_directory();
+  const auto parent = state + "/plainroot";
+  const auto directory = parent + "/auth";
+  if (g_mkdir_with_parents(directory.c_str(), 0700) < 0) return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  const int fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  const bool owned = secure_owner(fd, S_IFDIR, 0700);
+  if (fd >= 0) close(fd);
+  if (!owned || !sync_directory(parent) || !sync_directory(state) || !sync_directory(state + "/.."))
+    return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+
+  const auto path = directory + '/' + generation_filename(profile);
+  const auto contents = (generation.removed ? "-" : "") + std::to_string(generation.value) + '\n';
+  // A keyring can acknowledge a write before flushing it. Keep the expected
+  // generation durable outside the keyring so its restart cannot replay a grant.
+  const auto flags = static_cast<GFileSetContentsFlags>(G_FILE_SET_CONTENTS_CONSISTENT |
+      G_FILE_SET_CONTENTS_DURABLE);
+  return g_file_set_contents_full(path.c_str(), contents.c_str(), contents.size(), flags, 0600, nullptr)
+      ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_STORE_UNAVAILABLE;
+}
+
 plainroot_auth_result_v1 read_oauth_record(const plainroot_auth_profile& profile,
                                           plainroot_auth_operation* operation, OAuthRecord& record) {
   Secret secret;
@@ -119,7 +215,7 @@ plainroot_auth_result_v1 read_oauth_record(const plainroot_auth_profile& profile
   std::array<std::string_view, 7> fields{};
   const auto encoded = secret_bytes(secret);
   if (encoded.size() > 1250 || !split_record(encoded, fields) ||
-      fields[0] != kRecordVersion || !valid_github_client_id(fields[1]) ||
+      (fields[0] != kRecordVersion && fields[0] != "1") || !valid_github_client_id(fields[1]) ||
       !unsigned_number(fields[2], record.account_id) ||
       !unsigned_number(fields[3], record.generation) ||
       !unsigned_number(fields[4], record.refresh_expires) ||
@@ -128,6 +224,7 @@ plainroot_auth_result_v1 read_oauth_record(const plainroot_auth_profile& profile
   record.client_id.assign(fields[1]);
   record.pending = fields[5] == "1";
   record.refresh.reset(secret_value_new(fields[6].data(), fields[6].size(), "text/plain"));
+  record.generation_required = fields[0] == kRecordVersion;
   return PLAINROOT_AUTH_OK;
 }
 

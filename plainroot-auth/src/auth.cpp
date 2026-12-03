@@ -178,6 +178,32 @@ bool valid_profile(std::string_view name) {
       });
 }
 
+plainroot_auth_result_v1 remove_keyring_credential(const plainroot_auth_profile* profile,
+                                                  plainroot_auth_operation* operation) {
+  Keyring keyring(operation, prompts_allowed(operation));
+  const auto result = keyring.find(profile);
+  if (result != PLAINROOT_AUTH_OK) return result;
+  if (secret_item_delete_sync(keyring.item(), keyring.cancellable, &keyring.error)) {
+    if (!keyring.interactive) return PLAINROOT_AUTH_OK;
+    // Libsecret can report success when a deletion prompt was dismissed.
+    Keyring remaining(nullptr);
+    const auto observed = remaining.find(profile);
+    if (observed == PLAINROOT_AUTH_MISSING) return PLAINROOT_AUTH_OK;
+    if (remaining.item() && (observed == PLAINROOT_AUTH_OK || observed == PLAINROOT_AUTH_LOCKED)) {
+      const char* target = g_dbus_proxy_get_object_path(G_DBUS_PROXY(keyring.item()));
+      const char* still_present = g_dbus_proxy_get_object_path(G_DBUS_PROXY(remaining.item()));
+      if (std::strcmp(target, still_present) == 0) return PLAINROOT_AUTH_CANCELLED;
+    }
+    return PLAINROOT_AUTH_OUTCOME_UNKNOWN;
+  }
+  if (keyring.interactive && keyring.error == nullptr) return PLAINROOT_AUTH_CANCELLED;
+  const auto removal = keyring.mutation_failure();
+  if (removal == PLAINROOT_AUTH_OUTCOME_UNKNOWN &&
+      plainroot_auth_profile_probe_v1(profile, nullptr) == PLAINROOT_AUTH_MISSING)
+    return PLAINROOT_AUTH_OK;
+  return removal;
+}
+
 }  // namespace
 
 namespace plainroot::auth {
@@ -316,17 +342,20 @@ plainroot_auth_result_v1 plainroot_auth_profile_get_view_v1(
     plainroot::auth::OAuthRecord record;
     auto result = plainroot::auth::read_oauth_record(*profile, operation, record);
     if (result != PLAINROOT_AUTH_OK) return result;
-    if (record.pending) {
+    auto generation = plainroot::auth::check_oauth_generation(*profile, record);
+    if (record.pending || generation == PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED) {
       plainroot::auth::OAuthProfileLock lock;
       result = lock.acquire(*profile, operation, false);
       if (result != PLAINROOT_AUTH_OK) return result;
       result = plainroot::auth::read_oauth_record(*profile, operation, record);
       if (result != PLAINROOT_AUTH_OK) return result;
+      generation = plainroot::auth::check_oauth_generation(*profile, record);
     }
     out_view->verified_account_id = record.account_id;
     out_view->refresh_expires_unix_seconds = record.refresh_expires;
-    return record.pending || record.refresh_expires <= g_get_real_time() / G_USEC_PER_SEC
-        ? PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED : PLAINROOT_AUTH_OK;
+    if (record.pending || record.refresh_expires <= g_get_real_time() / G_USEC_PER_SEC)
+      return PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    return generation;
   } catch (const std::bad_alloc&) {
     return PLAINROOT_AUTH_OUT_OF_MEMORY;
   }
@@ -351,34 +380,22 @@ plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(
 
 plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
     const plainroot_auth_profile* profile, plainroot_auth_operation* operation) {
-  plainroot::auth::OAuthProfileLock lock;
-  if (profile != nullptr && profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE) {
+  if (profile == nullptr || profile->provider != PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE)
+    return remove_keyring_credential(profile, operation);
+  try {
+    plainroot::auth::OAuthProfileLock lock;
     const auto acquired = lock.acquire(*profile, operation);
     if (acquired != PLAINROOT_AUTH_OK) return acquired;
+    plainroot::auth::OAuthGeneration deletion{0, true};
+    if (!plainroot::auth::new_oauth_generation(deletion.value)) return PLAINROOT_AUTH_SYSTEM_ERROR;
     plainroot::auth::invalidate_oauth_cache(*profile);
+    const auto removed = remove_keyring_credential(profile, operation);
+    if (removed != PLAINROOT_AUTH_OK) return removed;
+    return plainroot::auth::write_oauth_generation(*profile, deletion) == PLAINROOT_AUTH_OK
+        ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_OUTCOME_UNKNOWN;
+  } catch (const std::bad_alloc&) {
+    return PLAINROOT_AUTH_OUT_OF_MEMORY;
   }
-  Keyring keyring(operation, prompts_allowed(operation));
-  const auto result = keyring.find(profile);
-  if (result != PLAINROOT_AUTH_OK) return result;
-  if (secret_item_delete_sync(keyring.item(), keyring.cancellable, &keyring.error)) {
-    if (!keyring.interactive) return PLAINROOT_AUTH_OK;
-    // Libsecret can report success when a deletion prompt was dismissed.
-    Keyring remaining(nullptr);
-    const auto observed = remaining.find(profile);
-    if (observed == PLAINROOT_AUTH_MISSING) return PLAINROOT_AUTH_OK;
-    if (remaining.item() && (observed == PLAINROOT_AUTH_OK || observed == PLAINROOT_AUTH_LOCKED)) {
-      const char* target = g_dbus_proxy_get_object_path(G_DBUS_PROXY(keyring.item()));
-      const char* still_present = g_dbus_proxy_get_object_path(G_DBUS_PROXY(remaining.item()));
-      if (std::strcmp(target, still_present) == 0) return PLAINROOT_AUTH_CANCELLED;
-    }
-    return PLAINROOT_AUTH_OUTCOME_UNKNOWN;
-  }
-  if (keyring.interactive && keyring.error == nullptr) return PLAINROOT_AUTH_CANCELLED;
-  const auto removal = keyring.mutation_failure();
-  if (removal == PLAINROOT_AUTH_OUTCOME_UNKNOWN &&
-      plainroot_auth_profile_probe_v1(profile, nullptr) == PLAINROOT_AUTH_MISSING)
-    return PLAINROOT_AUTH_OK;
-  return removal;
 }
 
 plainroot_auth_result_v1 plainroot_auth_profile_unlock_v1(

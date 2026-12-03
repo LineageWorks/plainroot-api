@@ -66,7 +66,7 @@ def run(binary, fixture):
     assert call("cache", "view") == 0
     assert call("cache", "repos-parallel", "refresh-once") == 0
     version, _, account, generation, _, marker, token = keyring.items[cached]["value"].split(b"\n")
-    assert (version, account, marker, token) == (b"1", b"12345", b"0", b"refresh-next")
+    assert (version, account, marker, token) == (b"2", b"12345", b"0", b"refresh-next")
     assert generation != b"42"
     assert call("cache") == 0
     assert keyring.items[cached]["value"].endswith(b"\n0\nrefresh-last")
@@ -92,6 +92,29 @@ def run(binary, fixture):
     assert call("locally-rejected", scenario="reject-submit") == 9
     assert keyring.items[rejected]["value"].endswith(b"\n0\nrefresh-zero")
     assert call("locally-rejected") == 0
+
+    rolled_back = seed(keyring, "keyring-rollback")
+    previous = keyring.items[rolled_back]["value"]
+    assert call("keyring-rollback") == 0
+    assert keyring.items[rolled_back]["value"].endswith(b"\n0\nrefresh-next")
+    keyring.items[rolled_back]["value"] = previous
+    assert call("keyring-rollback", "view") == 16
+    assert call("keyring-rollback") == 16
+    assert keyring.items[rolled_back]["value"] == previous
+
+    seed(keyring, "missing-generation")
+    assert call("missing-generation") == 0
+    generation_path = Path(os.environ["XDG_STATE_HOME"]) / "plainroot/auth/github-missing-generation.generation"
+    generation_path.unlink()
+    assert call("missing-generation", "view") == 16
+    assert call("missing-generation") == 16
+
+    deleted = seed(keyring, "deletion-rollback")
+    saved_item = keyring.items[deleted].copy()
+    assert call("deletion-rollback", "remove") == 0
+    keyring.items[deleted] = saved_item
+    assert call("deletion-rollback", "view") == 16
+    assert call("deletion-rollback") == 16
 
     canceled = seed(keyring, "canceled-owner")
     owner = start(binary, fixture, "cancel-owner", "canceled-owner", "repos-cancel-owner")
@@ -154,4 +177,5 @@ def run(binary, fixture):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="plainroot-auth-oauth-") as runtime:
         os.environ["XDG_RUNTIME_DIR"] = runtime
+        os.environ["XDG_STATE_HOME"] = str(Path(runtime) / "state")
         run(*sys.argv[1:])
