@@ -10,6 +10,7 @@ extern "C" {
 typedef enum plainroot_auth_provider_action_v1 {
   PLAINROOT_AUTH_OPENAI_RESPONSES = 1,
   PLAINROOT_AUTH_GITHUB_ACCOUNT = 2,
+  PLAINROOT_AUTH_GITHUB_RECENT_REPOSITORIES = 3,
 } plainroot_auth_provider_action_v1;
 
 typedef struct plainroot_auth_provider_request_options_v1 {

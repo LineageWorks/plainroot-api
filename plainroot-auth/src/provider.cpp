@@ -34,9 +34,14 @@ const Route* provider_route(uint32_t action) {
       PLAINROOT_AUTH_GITHUB_PAT, "GET", "https://api.github.com/user",
       0, 64 * 1024, 15000, PLAINROOT_NET_RESPONSE_BUFFERED,
   };
+  static constexpr Route github_repositories{
+      PLAINROOT_AUTH_GITHUB_PAT, "GET", "https://api.github.com/user/repos?sort=updated&per_page=30",
+      0, 512 * 1024, 15000, PLAINROOT_NET_RESPONSE_BUFFERED,
+  };
   switch (action) {
     case PLAINROOT_AUTH_OPENAI_RESPONSES: return &openai;
     case PLAINROOT_AUTH_GITHUB_ACCOUNT: return &github;
+    case PLAINROOT_AUTH_GITHUB_RECENT_REPOSITORIES: return &github_repositories;
     default: return nullptr;
   }
 }
