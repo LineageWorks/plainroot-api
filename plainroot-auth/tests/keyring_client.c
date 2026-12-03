@@ -2,6 +2,9 @@
 #include <plainroot/auth/provider.h>
 
 #include <fcntl.h>
+#include <inttypes.h>
+#include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <stdio.h>
@@ -15,6 +18,36 @@ static int repository_result(const plainroot_auth_provider_event_v1 *event, void
   return 1;
 }
 
+static plainroot_auth_result_v1 request_repositories(
+    plainroot_auth_profile *profile, plainroot_auth_operation *operation) {
+  const plainroot_auth_provider_request_options_v1 request = {
+      sizeof(request), PLAINROOT_AUTH_GITHUB_RECENT_REPOSITORIES, NULL, 0};
+  int received = 0;
+  const plainroot_auth_result_v1 result = plainroot_auth_provider_request_v1(
+      profile, &request, repository_result, &received, operation);
+  return result == PLAINROOT_AUTH_OK && !received ? PLAINROOT_AUTH_SYSTEM_ERROR : result;
+}
+
+struct parallel_request {
+  plainroot_auth_profile *profile;
+  pthread_barrier_t *barrier;
+  plainroot_auth_result_v1 result;
+};
+
+static void *request_parallel(void *data) {
+  struct parallel_request *request = data;
+  pthread_barrier_wait(request->barrier);
+  request->result = request_repositories(request->profile, NULL);
+  return NULL;
+}
+
+static void *cancel_waiter(void *data) {
+  const struct timespec delay = {.tv_nsec = 100000000};
+  nanosleep(&delay, NULL);
+  plainroot_auth_operation_cancel_v1(data);
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) return EXIT_FAILURE;
   const uint32_t provider = strcmp(argv[1], "oauth") == 0 ? PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE
@@ -23,23 +56,44 @@ int main(int argc, char **argv) {
   plainroot_auth_result_v1 result =
       plainroot_auth_profile_open_v1(provider, argv[2], strlen(argv[2]), &profile);
   if (result != PLAINROOT_AUTH_OK) return EXIT_FAILURE;
-  if (strcmp(argv[3], "repos") == 0 || strcmp(argv[3], "repos-twice") == 0) {
-    const plainroot_auth_provider_request_options_v1 request = {
-        sizeof(request), PLAINROOT_AUTH_GITHUB_RECENT_REPOSITORIES, NULL, 0};
-    int received = 0;
-    result = plainroot_auth_provider_request_v1(profile, &request, repository_result, &received, NULL);
-    if (result == PLAINROOT_AUTH_OK && !received) {
+  if (strcmp(argv[3], "view") == 0) {
+    plainroot_auth_profile_view_v1 view = {.struct_size = sizeof(view)};
+    result = plainroot_auth_profile_get_view_v1(profile, NULL, &view);
+    const char *origin = provider == PLAINROOT_AUTH_OPENAI_API_KEY
+        ? "https://api.openai.com" : "https://api.github.com";
+    if (strcmp(view.name, argv[2]) != 0 || strcmp(view.resource_origin, origin) != 0 ||
+        view.provider != provider ||
+        ((view.capabilities & PLAINROOT_AUTH_CAPABILITY_REFRESH) != 0) !=
+            (provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE) ||
+        ((view.capabilities & PLAINROOT_AUTH_CAPABILITY_GITHUB_GIT_CONFIG) != 0) !=
+            (provider == PLAINROOT_AUTH_GITHUB_PAT) ||
+        (provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE &&
+         (result == PLAINROOT_AUTH_OK || result == PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED) &&
+         (view.verified_account_id != 12345 || view.refresh_expires_unix_seconds <= 0))) {
       plainroot_auth_profile_destroy_v1(profile);
       return EXIT_FAILURE;
     }
-    if (result == PLAINROOT_AUTH_OK && strcmp(argv[3], "repos-twice") == 0) {
-      received = 0;
-      result = plainroot_auth_provider_request_v1(profile, &request, repository_result, &received, NULL);
-      if (result == PLAINROOT_AUTH_OK && !received) {
-        plainroot_auth_profile_destroy_v1(profile);
-        return EXIT_FAILURE;
-      }
-    }
+  } else if (strcmp(argv[3], "repos") == 0) {
+    result = request_repositories(profile, NULL);
+  } else if (strcmp(argv[3], "repos-parallel") == 0) {
+    pthread_barrier_t barrier;
+    if (pthread_barrier_init(&barrier, NULL, 2) != 0) return EXIT_FAILURE;
+    struct parallel_request first = {profile, &barrier, PLAINROOT_AUTH_SYSTEM_ERROR};
+    struct parallel_request second = first;
+    pthread_t worker;
+    if (pthread_create(&worker, NULL, request_parallel, &first) != 0) return EXIT_FAILURE;
+    request_parallel(&second);
+    pthread_join(worker, NULL);
+    pthread_barrier_destroy(&barrier);
+    result = first.result == PLAINROOT_AUTH_OK ? second.result : first.result;
+  } else if (strcmp(argv[3], "repos-cancel") == 0) {
+    plainroot_auth_operation *operation = plainroot_auth_operation_create_v1();
+    pthread_t worker;
+    if (!operation || pthread_create(&worker, NULL, cancel_waiter, operation) != 0)
+      return EXIT_FAILURE;
+    result = request_repositories(profile, operation);
+    pthread_join(worker, NULL);
+    plainroot_auth_operation_destroy_v1(operation);
   } else if (strcmp(argv[3], "git-config") == 0) {
     int fd = -1;
     result = plainroot_auth_github_git_config_v1(profile, NULL, &fd);

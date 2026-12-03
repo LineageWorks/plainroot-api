@@ -12,7 +12,7 @@ struct plainroot_net_client {
 };
 
 static unsigned poll_count;
-static unsigned refresh_count;
+static _Atomic unsigned refresh_count;
 
 plainroot_net_result_v1 plainroot_net_client_create_v1(
     const plainroot_net_client_options_v1 *options, plainroot_net_client **out) {

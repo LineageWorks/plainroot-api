@@ -58,6 +58,8 @@ class Keyring:
         self.collection_locked = False
         self.unlock_calls = 0
         self.fail_write = False
+        self.lose_reply = None
+        self.dismiss_unlock = False
         self.fail_commit = False
         self.on_pending = None
         self.interfaces = {}
@@ -145,11 +147,14 @@ class Keyring:
             result = GLib.Variant("(aoao)", ([path for path in matches if path not in locked], locked))
         elif name == "Unlock":
             self.unlock_calls += 1
-            self.collection_locked = False
-            for target in args[0]:
-                if target in self.items:
-                    self.items[target]["locked"] = False
-            result = GLib.Variant("(aoo)", (args[0], "/"))
+            if self.dismiss_unlock:
+                result = GLib.Variant("(aoo)", ([], "/"))
+            else:
+                self.collection_locked = False
+                for target in args[0]:
+                    if target in self.items:
+                        self.items[target]["locked"] = False
+                result = GLib.Variant("(aoo)", (args[0], "/"))
         elif name == "CreateItem":
             values, payload, replace = args
             attrs = values["org.freedesktop.Secret.Item.Attributes"]
@@ -178,7 +183,11 @@ class Keyring:
             result = GLib.Variant("(o)", ("/",))
         else:
             raise AssertionError(name)
-        reply.return_value(result)
+        if self.lose_reply == name:
+            self.lose_reply = None
+            reply.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Synthetic lost mutation reply")
+        else:
+            reply.return_value(result)
 
 
 def check_client(binary, expected, provider, profile, action, *args):
@@ -215,13 +224,17 @@ def run(binary):
     old_openai = keyring.seed(openai_attrs, b"legacy-openai")
     old_github = keyring.seed(github_attrs, b"legacy-github", locked=True)
 
-    call(OK, "openai", "default", "probe")
-    call(LOCKED, "github", "default", "probe")
+    call(OK, "openai", "default", "view")
+    call(LOCKED, "github", "default", "view")
     call(LOCKED, "github", "default", "save", "replacement")
     call(LOCKED, "github", "default", "remove")
     assert keyring.unlock_calls == 0
+    keyring.dismiss_unlock = True
+    call(6, "github", "default", "unlock")
+    call(LOCKED, "github", "default", "view")
+    keyring.dismiss_unlock = False
     call(OK, "github", "default", "unlock")
-    assert keyring.unlock_calls == 1
+    assert keyring.unlock_calls == 2
     call(OK, "github", "default", "probe")
     call(INVALID, "openai", "default", "git-config")
     call(OK, "github", "default", "git-config")
@@ -235,6 +248,7 @@ def run(binary):
     keyring.fail_write = True
     call(UNKNOWN, "openai", "default", "save", "replacement")
     assert keyring.items[old_openai]["value"] == b"legacy-openai"
+    keyring.lose_reply = "SetSecret"
     call(OK, "openai", "default", "save", "replacement")
     assert keyring.items[old_openai]["value"] == b"replacement"
     assert keyring.items[old_github]["value"] == b"legacy-github"
@@ -242,8 +256,10 @@ def run(binary):
     keyring.collection_locked = True
     call(LOCKED, "openai", "new-profile", "save", "new-token")
     call(OK, "openai", "new-profile", "unlock")
+    keyring.lose_reply = "CreateItem"
     call(OK, "openai", "new-profile", "save", "new-token")
     call(OK, "openai", "new-profile", "probe")
+    keyring.lose_reply = "Delete"
     call(OK, "openai", "new-profile", "remove")
     call(MISSING, "openai", "new-profile", "probe")
 

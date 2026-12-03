@@ -72,7 +72,7 @@ OAuthProfileLock::~OAuthProfileLock() {
 }
 
 plainroot_auth_result_v1 OAuthProfileLock::acquire(const plainroot_auth_profile& profile,
-                                                   plainroot_auth_operation* operation) {
+                                                   plainroot_auth_operation* operation, bool wait) {
   if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
   const char* runtime = g_getenv("XDG_RUNTIME_DIR");
   if (runtime == nullptr || runtime[0] != '/') return PLAINROOT_AUTH_STORE_UNAVAILABLE;
@@ -105,7 +105,7 @@ plainroot_auth_result_v1 OAuthProfileLock::acquire(const plainroot_auth_profile&
   while (flock(fd_, LOCK_EX | LOCK_NB) != 0) {
     if (errno != EWOULDBLOCK && errno != EINTR) return PLAINROOT_AUTH_SYSTEM_ERROR;
     if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
-    if (g_get_monotonic_time() >= deadline) return PLAINROOT_AUTH_PROFILE_BUSY;
+    if (!wait || g_get_monotonic_time() >= deadline) return PLAINROOT_AUTH_PROFILE_BUSY;
     g_usleep(10000);
   }
   return operation_canceled(operation) ? PLAINROOT_AUTH_CANCELLED : PLAINROOT_AUTH_OK;

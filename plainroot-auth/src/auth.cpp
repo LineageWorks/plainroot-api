@@ -1,6 +1,7 @@
 #include "oauth_store.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <new>
 #include <utility>
 
@@ -208,6 +209,53 @@ plainroot_auth_result_v1 plainroot_auth_profile_probe_v1(
   return keyring.find(profile);
 }
 
+plainroot_auth_result_v1 plainroot_auth_profile_get_view_v1(
+    const plainroot_auth_profile* profile, plainroot_auth_operation* operation,
+    plainroot_auth_profile_view_v1* out_view) {
+  if (profile == nullptr || out_view == nullptr || out_view->struct_size < sizeof(*out_view))
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  *out_view = {};
+  out_view->struct_size = sizeof(*out_view);
+  out_view->provider = profile->provider;
+  out_view->capabilities = PLAINROOT_AUTH_CAPABILITY_REMOVE_LOCAL;
+  std::memcpy(out_view->name, profile->name.data(), profile->name.size());
+
+  if (profile->provider == PLAINROOT_AUTH_OPENAI_API_KEY) {
+    out_view->capabilities |= PLAINROOT_AUTH_CAPABILITY_SAVE_STATIC |
+        PLAINROOT_AUTH_CAPABILITY_OPENAI_RESPONSES;
+    std::strcpy(out_view->resource_origin, "https://api.openai.com");
+    return plainroot_auth_profile_probe_v1(profile, operation);
+  }
+  std::strcpy(out_view->resource_origin, "https://api.github.com");
+  out_view->capabilities |= PLAINROOT_AUTH_CAPABILITY_GITHUB_ACCOUNT |
+      PLAINROOT_AUTH_CAPABILITY_GITHUB_REPOSITORIES;
+  if (profile->provider == PLAINROOT_AUTH_GITHUB_PAT) {
+    out_view->capabilities |= PLAINROOT_AUTH_CAPABILITY_SAVE_STATIC |
+        PLAINROOT_AUTH_CAPABILITY_GITHUB_GIT_CONFIG;
+    return plainroot_auth_profile_probe_v1(profile, operation);
+  }
+  out_view->capabilities |= PLAINROOT_AUTH_CAPABILITY_DEVICE_SIGN_IN |
+      PLAINROOT_AUTH_CAPABILITY_REFRESH;
+  try {
+    plainroot::auth::OAuthRecord record;
+    auto result = plainroot::auth::read_oauth_record(*profile, operation, record);
+    if (result != PLAINROOT_AUTH_OK) return result;
+    if (record.pending) {
+      plainroot::auth::OAuthProfileLock lock;
+      result = lock.acquire(*profile, operation, false);
+      if (result != PLAINROOT_AUTH_OK) return result;
+      result = plainroot::auth::read_oauth_record(*profile, operation, record);
+      if (result != PLAINROOT_AUTH_OK) return result;
+    }
+    out_view->verified_account_id = record.account_id;
+    out_view->refresh_expires_unix_seconds = record.refresh_expires;
+    return record.pending || record.refresh_expires <= g_get_real_time() / G_USEC_PER_SEC
+        ? PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED : PLAINROOT_AUTH_OK;
+  } catch (const std::bad_alloc&) {
+    return PLAINROOT_AUTH_OUT_OF_MEMORY;
+  }
+}
+
 plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(
     const plainroot_auth_profile* profile, const char* value, size_t value_size,
     plainroot_auth_operation* operation) {
@@ -216,7 +264,13 @@ plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(
   if (profile->provider == PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE)
     return PLAINROOT_AUTH_INVALID_ARGUMENT;
   const plainroot::auth::Secret secret(secret_value_new(value, value_size, "text/plain"));
-  return plainroot::auth::write_profile_secret(profile, secret, operation);
+  const auto result = plainroot::auth::write_profile_secret(profile, secret, operation);
+  if (result != PLAINROOT_AUTH_OUTCOME_UNKNOWN) return result;
+  plainroot::auth::Secret observed;
+  if (plainroot::auth::read_profile_secret(profile, nullptr, observed) == PLAINROOT_AUTH_OK &&
+      plainroot::auth::secret_bytes(observed) == plainroot::auth::secret_bytes(secret))
+    return PLAINROOT_AUTH_OK;
+  return result;
 }
 
 plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
@@ -230,8 +284,13 @@ plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
   Keyring keyring(operation);
   const auto result = keyring.find(profile);
   if (result != PLAINROOT_AUTH_OK) return result;
-  return secret_item_delete_sync(keyring.item(), keyring.cancellable, &keyring.error)
-      ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+  if (secret_item_delete_sync(keyring.item(), keyring.cancellable, &keyring.error))
+    return PLAINROOT_AUTH_OK;
+  const auto removal = keyring.mutation_failure();
+  if (removal == PLAINROOT_AUTH_OUTCOME_UNKNOWN &&
+      plainroot_auth_profile_probe_v1(profile, nullptr) == PLAINROOT_AUTH_MISSING)
+    return PLAINROOT_AUTH_OK;
+  return removal;
 }
 
 plainroot_auth_result_v1 plainroot_auth_profile_unlock_v1(

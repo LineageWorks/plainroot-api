@@ -19,6 +19,11 @@ operation again. A service outage preserves the profile name. An uncertain
 write requires reconciliation before reporting success or retrying. The
 caller can cancel a worker operation through its opaque cancellation handle.
 
+Inspect a profile with `plainroot_auth_profile_get_view_v1`. It returns the
+local name, the REST origin, connector capabilities and the keyring state. A
+saved OAuth profile also reports its verified account ID and refresh expiry.
+The value of a static credential stays in the keyring during inspection.
+
 The GitHub device API starts an interactive transaction with the public client
 ID of a GitHub App that has device authorization enabled. The caller shows the
 GitHub verification URL and code, then polls on a worker at the delay returned

@@ -1,5 +1,7 @@
 """Exercise cooperating OAuth consumers on a private keyring and fake provider."""
+import fcntl
 import os
+from pathlib import Path
 import sys
 import tempfile
 import time
@@ -60,7 +62,8 @@ def run(binary, fixture):
         return collect(start(binary, fixture, scenario, profile, action))[0]
 
     cached = seed(keyring, "cache")
-    assert call("cache", "repos-twice", "refresh-once") == 0
+    assert call("cache", "view") == 0
+    assert call("cache", "repos-parallel", "refresh-once") == 0
     version, _, account, generation, _, marker, token = keyring.items[cached]["value"].split(b"\n")
     assert (version, account, marker, token) == (b"1", b"12345", b"0", b"refresh-next")
     assert generation != b"42"
@@ -73,10 +76,26 @@ def run(binary, fixture):
     assert collect(first, second) == [0, 0]
     assert keyring.items[raced]["value"].endswith(b"\n0\nrefresh-last")
 
+    waiting = seed(keyring, "waiting")
+    lock_path = Path(os.environ["XDG_RUNTIME_DIR"]) / "plainroot-auth" / "github-waiting.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        assert call("waiting", "repos-cancel", "no-refresh") == 6
+    finally:
+        os.close(fd)
+    assert keyring.items[waiting]["value"].endswith(b"\n0\nrefresh-zero")
+    assert call("waiting") == 0
+
     failed = seed(keyring, "uncertain")
     keyring.fail_commit = True
     assert call("uncertain") == 16
     assert keyring.items[failed]["value"].endswith(b"\n1\nrefresh-zero")
+    active_path = Path(os.environ["XDG_RUNTIME_DIR"]) / "plainroot-auth" / "github-uncertain.lock"
+    with active_path.open("rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert call("uncertain", "view") == 17
+    assert call("uncertain", "view") == 16
     assert call("uncertain", scenario="no-refresh") == 16
 
     wrong_account = seed(keyring, "wrong-account")

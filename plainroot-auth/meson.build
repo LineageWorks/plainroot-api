@@ -1,6 +1,6 @@
 project(
   'plainroot-auth', ['c', 'cpp'],
-  version: '0.4.0',
+  version: '0.5.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -51,6 +51,7 @@ if python.found() and private_bus.found()
   keyring_test = executable('plainroot-auth-keyring-client', 'tests/keyring_client.c',
     include_directories: public_inc,
     link_with: auth_library,
+    dependencies: dependency('threads'),
     build_by_default: get_option('build_tests'),
   )
   no_activation = meson.current_build_dir() / 'no-secret-service-activation'

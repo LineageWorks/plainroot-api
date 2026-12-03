@@ -45,6 +45,41 @@ typedef enum plainroot_auth_provider_v1 {
   PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE = 3,
 } plainroot_auth_provider_v1;
 
+typedef enum plainroot_auth_capability_v1 {
+  PLAINROOT_AUTH_CAPABILITY_SAVE_STATIC = 1u << 0,
+  PLAINROOT_AUTH_CAPABILITY_DEVICE_SIGN_IN = 1u << 1,
+  PLAINROOT_AUTH_CAPABILITY_REFRESH = 1u << 2,
+  PLAINROOT_AUTH_CAPABILITY_REMOVE_LOCAL = 1u << 3,
+  PLAINROOT_AUTH_CAPABILITY_OPENAI_RESPONSES = 1u << 4,
+  PLAINROOT_AUTH_CAPABILITY_GITHUB_ACCOUNT = 1u << 5,
+  PLAINROOT_AUTH_CAPABILITY_GITHUB_REPOSITORIES = 1u << 6,
+  PLAINROOT_AUTH_CAPABILITY_GITHUB_GIT_CONFIG = 1u << 7,
+} plainroot_auth_capability_v1;
+
+typedef struct plainroot_auth_profile_view_v1 {
+  size_t struct_size;
+  /* Provider kind and name together identify the local credential reference. */
+  uint32_t provider;
+  uint32_t capabilities;
+  char name[65];
+  char resource_origin[32];
+  /* Zero means that the identity or refresh expiry is unknown. */
+  uint64_t verified_account_id;
+  int64_t refresh_expires_unix_seconds;
+} plainroot_auth_profile_view_v1;
+
+/* Inspect a local profile without a provider request or an unlock prompt.
+ * Initialize struct_size before calling. The view reports connector
+ * capabilities, while the provider enforces granted permissions at request
+ * time. Local metadata does not establish that a credential is still valid
+ * at the provider. On a lookup error, provider, capabilities, name and
+ * origin are still initialized. Returns PROFILE_BUSY while a refresh owner
+ * is active. For an abandoned or expired OAuth grant, returns
+ * REAUTHORIZATION_REQUIRED and preserves verified account metadata. */
+PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_get_view_v1(
+    const plainroot_auth_profile *profile, plainroot_auth_operation *operation,
+    plainroot_auth_profile_view_v1 *out_view);
+
 /* Open a local profile reference without keyring I/O. The name is copied
  * and must contain 1–64 ASCII letters, digits, dots, underscores or hyphens.
  * An existing IDE profile resolves its original keyring item in place.

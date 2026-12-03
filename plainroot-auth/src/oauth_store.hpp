@@ -11,7 +11,8 @@ class OAuthProfileLock {
   OAuthProfileLock& operator=(const OAuthProfileLock&) = delete;
   ~OAuthProfileLock();
   plainroot_auth_result_v1 acquire(const plainroot_auth_profile& profile,
-                                   plainroot_auth_operation* operation);
+                                   plainroot_auth_operation* operation,
+                                   bool wait = true);
 
  private:
   int fd_ = -1;
