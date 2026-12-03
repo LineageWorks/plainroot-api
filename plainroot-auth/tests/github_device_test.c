@@ -53,6 +53,11 @@ int main(void) {
   if (strcmp(scenario, "denied") == 0) {
     CHECK(polled == PLAINROOT_AUTH_AUTHORIZATION_DENIED);
     CHECK(plainroot_auth_github_device_poll_v1(session, NULL) == polled);
+  } else if (strcmp(scenario, "expired") == 0) {
+    CHECK(polled == PLAINROOT_AUTH_AUTHORIZATION_EXPIRED);
+    CHECK(plainroot_auth_github_device_poll_v1(session, NULL) == polled);
+    CHECK(plainroot_auth_github_device_get_view_v1(session, &view) == PLAINROOT_AUTH_OK);
+    CHECK(view.valid_for_seconds == 0 && view.user_code[0] == '\0');
   } else if (strcmp(scenario, "slow") == 0) {
     CHECK(polled == PLAINROOT_AUTH_AUTHORIZATION_PENDING);
     CHECK(plainroot_auth_github_device_get_view_v1(session, &view) == PLAINROOT_AUTH_OK);

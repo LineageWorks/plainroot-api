@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <inttypes.h>
 #include <pthread.h>
+#include <signal.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -28,6 +29,38 @@ static plainroot_auth_result_v1 request_repositories(
   return result == PLAINROOT_AUTH_OK && !received ? PLAINROOT_AUTH_SYSTEM_ERROR : result;
 }
 
+struct legacy_response {
+  uint32_t expected_status;
+  unsigned events;
+};
+
+static int receive_legacy_response(const plainroot_auth_provider_event_v1 *event, void *data) {
+  struct legacy_response *response = data;
+  if (event->http_status != response->expected_status) return 0;
+  if (event->kind == PLAINROOT_AUTH_PROVIDER_HEADERS && event->event_stream)
+    response->events |= 1;
+  if (event->kind == PLAINROOT_AUTH_PROVIDER_DATA && event->data_size > 0)
+    response->events |= 2;
+  if (event->kind == PLAINROOT_AUTH_PROVIDER_COMPLETE)
+    response->events |= 4;
+  return 1;
+}
+
+static plainroot_auth_result_v1 request_legacy(
+    plainroot_auth_profile *profile, uint32_t provider, uint32_t status) {
+  static const char body[] = "{\"model\":\"fixture-model\",\"input\":\"fixture\"}";
+  const int openai = provider == PLAINROOT_AUTH_OPENAI_API_KEY;
+  const plainroot_auth_provider_request_options_v1 request = {
+      sizeof(request), openai ? PLAINROOT_AUTH_OPENAI_RESPONSES : PLAINROOT_AUTH_GITHUB_ACCOUNT,
+      openai ? body : NULL, openai ? sizeof(body) - 1 : 0};
+  struct legacy_response response = {status, 0};
+  const plainroot_auth_result_v1 result = plainroot_auth_provider_request_v1(
+      profile, &request, receive_legacy_response, &response, NULL);
+  if (result == PLAINROOT_AUTH_OK && response.events != (openai ? 7u : 4u))
+    return PLAINROOT_AUTH_SYSTEM_ERROR;
+  return result;
+}
+
 struct parallel_request {
   plainroot_auth_profile *profile;
   pthread_barrier_t *barrier;
@@ -48,6 +81,16 @@ static void *cancel_waiter(void *data) {
   return NULL;
 }
 
+static void *cancel_owner(void *data) {
+  sigset_t signals;
+  sigemptyset(&signals);
+  sigaddset(&signals, SIGUSR1);
+  int signaled = 0;
+  if (sigwait(&signals, &signaled) == 0)
+    plainroot_auth_operation_cancel_v1(data);
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   if (argc < 4) return EXIT_FAILURE;
   const uint32_t provider = strcmp(argv[1], "oauth") == 0 ? PLAINROOT_AUTH_GITHUB_OAUTH_DEVICE
@@ -56,7 +99,9 @@ int main(int argc, char **argv) {
   plainroot_auth_result_v1 result =
       plainroot_auth_profile_open_v1(provider, argv[2], strlen(argv[2]), &profile);
   if (result != PLAINROOT_AUTH_OK) return EXIT_FAILURE;
-  if (strcmp(argv[3], "view") == 0) {
+  if (strcmp(argv[3], "legacy") == 0 || strcmp(argv[3], "legacy-denied") == 0) {
+    result = request_legacy(profile, provider, strcmp(argv[3], "legacy-denied") == 0 ? 403 : 200);
+  } else if (strcmp(argv[3], "view") == 0) {
     plainroot_auth_profile_view_v1 view = {.struct_size = sizeof(view)};
     result = plainroot_auth_profile_get_view_v1(profile, NULL, &view);
     const char *origin = provider == PLAINROOT_AUTH_OPENAI_API_KEY
@@ -90,6 +135,18 @@ int main(int argc, char **argv) {
     plainroot_auth_operation *operation = plainroot_auth_operation_create_v1();
     pthread_t worker;
     if (!operation || pthread_create(&worker, NULL, cancel_waiter, operation) != 0)
+      return EXIT_FAILURE;
+    result = request_repositories(profile, operation);
+    pthread_join(worker, NULL);
+    plainroot_auth_operation_destroy_v1(operation);
+  } else if (strcmp(argv[3], "repos-cancel-owner") == 0) {
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGUSR1);
+    if (pthread_sigmask(SIG_BLOCK, &signals, NULL) != 0) return EXIT_FAILURE;
+    plainroot_auth_operation *operation = plainroot_auth_operation_create_v1();
+    pthread_t worker;
+    if (!operation || pthread_create(&worker, NULL, cancel_owner, operation) != 0)
       return EXIT_FAILURE;
     result = request_repositories(profile, operation);
     pthread_join(worker, NULL);

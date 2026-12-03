@@ -1,6 +1,7 @@
 """Exercise cooperating OAuth consumers on a private keyring and fake provider."""
 import fcntl
 import os
+import signal
 from pathlib import Path
 import sys
 import tempfile
@@ -87,6 +88,21 @@ def run(binary, fixture):
     assert keyring.items[waiting]["value"].endswith(b"\n0\nrefresh-zero")
     assert call("waiting") == 0
 
+    rejected = seed(keyring, "locally-rejected")
+    assert call("locally-rejected", scenario="reject-submit") == 9
+    assert keyring.items[rejected]["value"].endswith(b"\n0\nrefresh-zero")
+    assert call("locally-rejected") == 0
+
+    canceled = seed(keyring, "canceled-owner")
+    owner = start(binary, fixture, "cancel-owner", "canceled-owner", "repos-cancel-owner")
+    def cancel_after_pending():
+        owner.send_signal(signal.SIGUSR1)
+        return GLib.SOURCE_REMOVE
+    keyring.on_pending = cancel_after_pending
+    assert collect(owner) == [6]
+    assert keyring.items[canceled]["value"].endswith(b"\n0\nrefresh-next")
+    assert call("canceled-owner") == 0
+
     failed = seed(keyring, "uncertain")
     keyring.fail_commit = True
     assert call("uncertain") == 16
@@ -97,6 +113,11 @@ def run(binary, fixture):
         assert call("uncertain", "view") == 17
     assert call("uncertain", "view") == 16
     assert call("uncertain", scenario="no-refresh") == 16
+
+    lost_response = seed(keyring, "lost-response")
+    assert call("lost-response", scenario="lost-response") == 16
+    assert keyring.items[lost_response]["value"].endswith(b"\n1\nrefresh-zero")
+    assert call("lost-response", scenario="no-refresh") == 16
 
     wrong_account = seed(keyring, "wrong-account")
     assert call("wrong-account", scenario="wrong-account") == 16
@@ -113,6 +134,21 @@ def run(binary, fixture):
     assert call("interrupted", scenario="no-refresh") == 16
     assert call("interrupted", "remove") == 0
     assert call("interrupted", scenario="no-refresh") == 3
+
+
+    for name, committed in (("crash-before-commit", False), ("crash-after-commit", True)):
+        path = seed(keyring, name)
+        owner = start(binary, fixture, "refresh", name, "repos")
+        keyring.commit_before_exit = committed
+        keyring.on_commit = owner.force_exit
+        assert collect(owner, killed=True) == [None]
+        if committed:
+            assert keyring.items[path]["value"].endswith(b"\n0\nrefresh-next")
+            assert call(name) == 0
+            assert keyring.items[path]["value"].endswith(b"\n0\nrefresh-last")
+        else:
+            assert keyring.items[path]["value"].endswith(b"\n1\nrefresh-zero")
+            assert call(name, scenario="no-refresh") == 16
 
 
 if __name__ == "__main__":

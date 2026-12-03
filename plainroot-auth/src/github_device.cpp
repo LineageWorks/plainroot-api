@@ -59,6 +59,7 @@ struct Form {
 struct Exchange {
   Json response{nullptr, json_decref};
   plainroot_auth_result_v1 result = PLAINROOT_AUTH_NETWORK_ERROR;
+  bool submitted = false;
   bool done = false;
   uint32_t status = 0;
 };
@@ -122,6 +123,7 @@ plainroot_auth_result_v1 post(const char* url, Form& form, plainroot_auth_operat
   explicit_bzero(form.value.data(), form.value.size());
   form.value.clear();
   if (submitted != PLAINROOT_NET_OK) return PLAINROOT_AUTH_NETWORK_ERROR;
+  exchange.submitted = true;
 
   pollfd ready{plainroot_net_client_notification_fd_v1(client.get()), POLLIN, 0};
   while (!exchange.done) {
@@ -285,6 +287,12 @@ plainroot_auth_result_v1 plainroot::auth::github_oauth_access(
     const auto now = g_get_monotonic_time();
     Exchange exchange;
     const auto exchanged = post(kTokenUrl, form, nullptr, exchange);
+    if (!exchange.submitted) {
+      // A rejected local submission cannot have consumed the old grant.
+      record.pending = false;
+      return write_oauth_record(profile, nullptr, record) == PLAINROOT_AUTH_OK
+          ? exchanged : PLAINROOT_AUTH_REAUTHORIZATION_REQUIRED;
+    }
     TokenPair pair;
     if (exchanged != PLAINROOT_AUTH_OK || exchange.status != 200 ||
         !read_tokens(exchange.response.get(), now, pair) ||

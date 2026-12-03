@@ -1,4 +1,5 @@
 """Run only on a disposable session bus supplied by Meson."""
+import os
 import subprocess
 import sys
 
@@ -62,6 +63,8 @@ class Keyring:
         self.dismiss_unlock = False
         self.fail_commit = False
         self.on_pending = None
+        self.on_commit = None
+        self.commit_before_exit = False
         self.interfaces = {}
         for kind, methods in METHODS.items():
             body = "".join(method(name, *signature) for name, signature in methods.items())
@@ -129,6 +132,13 @@ class Keyring:
                 self.fail_commit = False
                 reply.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Synthetic rotation commit failure")
                 return
+            if self.on_commit and old[5] == b"1" and replacement[5] == b"0":
+                callback, self.on_commit = self.on_commit, None
+                if self.commit_before_exit:
+                    self.items[path]["value"] = bytes(args[0][2])
+                callback()
+                reply.return_dbus_error("org.freedesktop.DBus.Error.Failed", "Synthetic owner exit")
+                return
             if self.on_pending and replacement[5] == b"1":
                 callback, self.on_pending = self.on_pending, None
                 GLib.idle_add(callback)
@@ -190,10 +200,13 @@ class Keyring:
             reply.return_value(result)
 
 
-def check_client(binary, expected, provider, profile, action, *args):
+def check_client(binary, expected, *args, fixture=None, scenario=None):
     # Iterate the fake service while the synchronous client is waiting.
-    app = Gio.Subprocess.new([binary, provider, profile, action, *args],
-                             Gio.SubprocessFlags.STDOUT_PIPE)
+    launcher = Gio.SubprocessLauncher.new(Gio.SubprocessFlags.STDOUT_PIPE)
+    if fixture:
+        launcher.setenv("LD_PRELOAD", os.path.abspath(fixture), True)
+        launcher.setenv("PLAINROOT_AUTH_DEVICE_SCENARIO", scenario, True)
+    app = launcher.spawnv([binary, *args])
     loop = GLib.MainLoop()
     result = []
 
@@ -212,11 +225,12 @@ def check_client(binary, expected, provider, profile, action, *args):
     finally:
         if GLib.MainContext.default().find_source_by_id(deadline) is not None:
             GLib.source_remove(deadline)
-    assert app.get_successful() and result == [str(expected)], (provider, profile, action, result)
+    assert app.get_successful() and result == [str(expected)], (args, result)
 
 
-def run(binary):
-    call = lambda expected, *args: check_client(binary, expected, *args)
+def run(binary, fixture):
+    def call(expected, *args, scenario=None):
+        check_client(binary, expected, *args, fixture=fixture if scenario else None, scenario=scenario)
     call(UNAVAILABLE, "github", "default", "probe")
     keyring = Keyring()
     openai_attrs = attributes("openai-api-key", "default")
@@ -236,6 +250,9 @@ def run(binary):
     call(OK, "github", "default", "unlock")
     assert keyring.unlock_calls == 2
     call(OK, "github", "default", "probe")
+    call(OK, "openai", "default", "legacy", scenario="legacy-original")
+    call(OK, "github", "default", "legacy", scenario="legacy-original")
+    call(OK, "github", "default", "legacy-denied", scenario="scope-denied")
     call(INVALID, "openai", "default", "git-config")
     call(OK, "github", "default", "git-config")
 
@@ -252,6 +269,8 @@ def run(binary):
     call(OK, "openai", "default", "save", "replacement")
     assert keyring.items[old_openai]["value"] == b"replacement"
     assert keyring.items[old_github]["value"] == b"legacy-github"
+    call(OK, "openai", "default", "legacy", scenario="legacy-replacement")
+    call(OK, "github", "default", "legacy", scenario="legacy-original")
 
     keyring.collection_locked = True
     call(LOCKED, "openai", "new-profile", "save", "new-token")
@@ -268,10 +287,10 @@ def run(binary):
     keyring.acquire()
     call(OK, "github", "default", "probe")
     call(OK, "github", "default", "remove")
-    call(MISSING, "github", "default", "probe")
-    call(OK, "openai", "default", "probe")
+    call(MISSING, "github", "default", "legacy", scenario="no-legacy")
+    call(OK, "openai", "default", "legacy", scenario="legacy-replacement")
     assert list(keyring.items) == [old_openai]
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    run(*sys.argv[1:])

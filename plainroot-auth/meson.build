@@ -55,11 +55,6 @@ if python.found() and private_bus.found()
     build_by_default: get_option('build_tests'),
   )
   no_activation = meson.current_build_dir() / 'no-secret-service-activation'
-  test('Private Secret Service credential lifecycle', private_bus,
-    args: ['--', python, files('tests/keyring_fixture.py'), keyring_test],
-    env: ['XDG_DATA_HOME=' + no_activation, 'XDG_DATA_DIRS=' + no_activation],
-    timeout: 30,
-  )
 endif
 
 device_test = executable('plainroot-auth-device-tests', 'tests/github_device_test.c',
@@ -78,6 +73,11 @@ test('GitHub device authorization against a fake provider',
 )
 
 if python.found() and private_bus.found()
+  test('Private Secret Service credential lifecycle', private_bus,
+    args: ['--', python, files('tests/keyring_fixture.py'), keyring_test, device_fixture],
+    env: ['XDG_DATA_HOME=' + no_activation, 'XDG_DATA_DIRS=' + no_activation],
+    timeout: 30,
+  )
   test('GitHub OAuth refresh rotation and recovery',
     private_bus,
     args: ['--', python, files('tests/oauth_keyring_fixture.py'), keyring_test, device_fixture],
