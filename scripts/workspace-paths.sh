@@ -10,6 +10,7 @@ source "$workspace_meson_lib"
 PROJECTS=(
   plainroot-core
   plainroot-net
+  plainroot-auth
   plainroot-storage
   plainroot-i18n
   plainroot-config

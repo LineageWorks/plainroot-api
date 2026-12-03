@@ -1,0 +1,14 @@
+PLAINROOT_AUTH_0.1 {
+  global:
+    plainroot_auth_profile_open_v1;
+    plainroot_auth_profile_destroy_v1;
+    plainroot_auth_profile_probe_v1;
+    plainroot_auth_profile_set_credential_v1;
+    plainroot_auth_profile_remove_credential_v1;
+    plainroot_auth_profile_unlock_v1;
+    plainroot_auth_operation_create_v1;
+    plainroot_auth_operation_cancel_v1;
+    plainroot_auth_operation_destroy_v1;
+  local:
+    *;
+};

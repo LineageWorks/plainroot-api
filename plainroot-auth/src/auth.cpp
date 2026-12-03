@@ -1,0 +1,206 @@
+#include "auth_internal.hpp"
+
+#include <algorithm>
+#include <new>
+
+namespace {
+
+constexpr size_t kMaxCredentialBytes = 1024;
+
+constexpr SecretSchema kSchema{
+    "org.plainroot.IDE.Credential", SECRET_SCHEMA_NONE,
+    {{"provider", SECRET_SCHEMA_ATTRIBUTE_STRING},
+     {"profile", SECRET_SCHEMA_ATTRIBUTE_STRING}},
+    0, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+};
+
+template <typename T>
+using Object = std::unique_ptr<T, decltype(&g_object_unref)>;
+
+void free_objects(GList* items) {
+  g_list_free_full(items, g_object_unref);
+}
+
+struct Keyring {
+  GCancellable* cancellable;
+  GError* error = nullptr;
+  Object<SecretService> service{nullptr, g_object_unref};
+  std::unique_ptr<GHashTable, decltype(&g_hash_table_unref)> attributes{nullptr, g_hash_table_unref};
+  std::unique_ptr<GList, decltype(&free_objects)> matches{nullptr, free_objects};
+
+  explicit Keyring(plainroot_auth_operation* operation)
+      : cancellable(operation != nullptr ? operation->cancel : nullptr) {}
+  ~Keyring() { g_clear_error(&error); }
+
+  plainroot_auth_result_v1 failure() const {
+    if (g_cancellable_is_cancelled(cancellable) ||
+        g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
+      return PLAINROOT_AUTH_CANCELLED;
+    if (g_error_matches(error, SECRET_ERROR, SECRET_ERROR_IS_LOCKED))
+      return PLAINROOT_AUTH_LOCKED;
+    if (g_error_matches(error, SECRET_ERROR, SECRET_ERROR_NO_SUCH_OBJECT))
+      return PLAINROOT_AUTH_MISSING;
+    return PLAINROOT_AUTH_STORE_UNAVAILABLE;
+  }
+
+  plainroot_auth_result_v1 mutation_failure() const {
+    const auto result = failure();
+    return result == PLAINROOT_AUTH_CANCELLED || result == PLAINROOT_AUTH_STORE_UNAVAILABLE
+        ? PLAINROOT_AUTH_OUTCOME_UNKNOWN : result;
+  }
+
+  plainroot_auth_result_v1 find(const plainroot_auth_profile* profile) {
+    if (profile == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
+    if (g_cancellable_is_cancelled(cancellable)) return PLAINROOT_AUTH_CANCELLED;
+    service.reset(secret_service_open_sync(SECRET_TYPE_SERVICE, nullptr,
+                                          SECRET_SERVICE_NONE, cancellable, &error));
+    if (!service) return failure();
+    attributes.reset(secret_attributes_build(&kSchema, "provider", profile->provider_attribute,
+                                              "profile", profile->name.c_str(), nullptr));
+    matches.reset(secret_service_search_sync(service.get(), &kSchema, attributes.get(),
+                                             SECRET_SEARCH_ALL, cancellable, &error));
+    if (error != nullptr) return failure();
+    if (!matches) return PLAINROOT_AUTH_MISSING;
+    if (matches->next != nullptr) return PLAINROOT_AUTH_AMBIGUOUS;
+    return secret_item_get_locked(item()) ? PLAINROOT_AUTH_LOCKED : PLAINROOT_AUTH_OK;
+  }
+
+  SecretItem* item() const {
+    return matches ? SECRET_ITEM(matches->data) : nullptr;
+  }
+
+  Object<SecretCollection> default_collection() {
+    return {secret_collection_for_alias_sync(service.get(), SECRET_COLLECTION_DEFAULT,
+                                             SECRET_COLLECTION_NONE, cancellable, &error),
+            g_object_unref};
+  }
+};
+
+const char* legacy_provider(uint32_t provider) {
+  switch (provider) {
+    case PLAINROOT_AUTH_OPENAI_API_KEY: return "openai-api-key";
+    case PLAINROOT_AUTH_GITHUB_PAT: return "github-personal-access-token";
+    default: return nullptr;
+  }
+}
+
+bool valid_profile(std::string_view name) {
+  return !name.empty() && name.size() <= 64 &&
+      std::ranges::all_of(name, [](unsigned char c) {
+        return g_ascii_isalnum(c) || c == '.' || c == '_' || c == '-';
+      });
+}
+
+}  // namespace
+
+namespace plainroot::auth {
+
+bool valid_credential(std::string_view value) {
+  return !value.empty() && value.size() <= kMaxCredentialBytes &&
+      std::ranges::all_of(value, [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
+}
+
+}  // namespace plainroot::auth
+
+extern "C" {
+
+plainroot_auth_result_v1 plainroot_auth_profile_open_v1(
+    uint32_t provider, const char* name, size_t name_size, plainroot_auth_profile** out_profile) {
+  if (out_profile == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  *out_profile = nullptr;
+  const char* attribute = legacy_provider(provider);
+  if (attribute == nullptr || name == nullptr || !valid_profile({name, name_size}))
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  try {
+    *out_profile = new plainroot_auth_profile{attribute, std::string(name, name_size)};
+    return PLAINROOT_AUTH_OK;
+  } catch (const std::bad_alloc&) {
+    return PLAINROOT_AUTH_OUT_OF_MEMORY;
+  }
+}
+
+void plainroot_auth_profile_destroy_v1(plainroot_auth_profile* profile) {
+  delete profile;
+}
+
+plainroot_auth_operation* plainroot_auth_operation_create_v1() {
+  auto* operation = new (std::nothrow) plainroot_auth_operation{};
+  if (operation) operation->cancel = g_cancellable_new();
+  return operation;
+}
+
+void plainroot_auth_operation_cancel_v1(plainroot_auth_operation* operation) {
+  if (operation) g_cancellable_cancel(operation->cancel);
+}
+
+void plainroot_auth_operation_destroy_v1(plainroot_auth_operation* operation) {
+  if (operation) g_object_unref(operation->cancel);
+  delete operation;
+}
+
+plainroot_auth_result_v1 plainroot_auth_profile_probe_v1(
+    const plainroot_auth_profile* profile, plainroot_auth_operation* operation) {
+  Keyring keyring(operation);
+  return keyring.find(profile);
+}
+
+plainroot_auth_result_v1 plainroot_auth_profile_set_credential_v1(
+    const plainroot_auth_profile* profile, const char* value, size_t value_size,
+    plainroot_auth_operation* operation) {
+  if (profile == nullptr || value == nullptr || !plainroot::auth::valid_credential({value, value_size}))
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  Keyring keyring(operation);
+  const auto found = keyring.find(profile);
+  if (found != PLAINROOT_AUTH_OK && found != PLAINROOT_AUTH_MISSING) return found;
+  if (keyring.error != nullptr) return keyring.failure();
+  const plainroot::auth::Secret secret(secret_value_new(value, value_size, "text/plain"));
+  if (found == PLAINROOT_AUTH_OK) {
+    return secret_item_set_secret_sync(keyring.item(), secret.get(),
+                                       keyring.cancellable, &keyring.error)
+        ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+  }
+  const auto collection = keyring.default_collection();
+  if (!collection) return keyring.failure();
+  if (secret_collection_get_locked(collection.get())) return PLAINROOT_AUTH_LOCKED;
+  const Object<SecretItem> created(
+      secret_item_create_sync(collection.get(), &kSchema, keyring.attributes.get(),
+                             "Plainroot IDE provider credential", secret.get(),
+                             SECRET_ITEM_CREATE_REPLACE, keyring.cancellable, &keyring.error),
+      g_object_unref);
+  return created ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+}
+
+plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
+    const plainroot_auth_profile* profile, plainroot_auth_operation* operation) {
+  Keyring keyring(operation);
+  const auto result = keyring.find(profile);
+  if (result != PLAINROOT_AUTH_OK) return result;
+  return secret_item_delete_sync(keyring.item(), keyring.cancellable, &keyring.error)
+      ? PLAINROOT_AUTH_OK : keyring.mutation_failure();
+}
+
+plainroot_auth_result_v1 plainroot_auth_profile_unlock_v1(
+    const plainroot_auth_profile* profile, plainroot_auth_operation* operation) {
+  Keyring keyring(operation);
+  const auto result = keyring.find(profile);
+  if (result != PLAINROOT_AUTH_LOCKED && result != PLAINROOT_AUTH_MISSING) return result;
+  if (keyring.error != nullptr) return keyring.failure();
+
+  Object<SecretCollection> collection(nullptr, g_object_unref);
+  GObject* target = nullptr;
+  if (result == PLAINROOT_AUTH_LOCKED) {
+    target = G_OBJECT(keyring.item());
+  } else {
+    collection = keyring.default_collection();
+    if (!collection) return keyring.failure();
+    if (!secret_collection_get_locked(collection.get())) return PLAINROOT_AUTH_OK;
+    target = G_OBJECT(collection.get());
+  }
+  GList requested{target, nullptr, nullptr};
+  const int unlocked = secret_service_unlock_sync(keyring.service.get(), &requested,
+                                                  keyring.cancellable, nullptr, &keyring.error);
+  if (keyring.error != nullptr) return keyring.failure();
+  return unlocked > 0 ? PLAINROOT_AUTH_OK : PLAINROOT_AUTH_CANCELLED;
+}
+
+}  // extern "C"

@@ -1,0 +1,21 @@
+# Plainroot Auth
+
+Plainroot Auth provides a versioned C API for provider profile references and
+credential lifecycle. The desktop Secret Service backend uses libsecret and
+GIO privately. Applications can build without linking this optional library.
+
+The initial profile types resolve existing GitHub PAT and OpenAI API-key items
+in place by the IDE schema, provider and profile name. Lookup also finds locked
+items and distinguishes ambiguous matches. New items use the same schema so
+old IDE builds can still resolve them. The API exposes credential presence and
+lifecycle operations. Secret values remain in the keyring on a probe.
+
+Run probe, save and removal on a worker. They perform no implicit keyring
+unlock. On a locked result, offer the user an explicit unlock and try the
+operation again. A service outage preserves the profile name. An uncertain
+write requires reconciliation before reporting success or retrying. The
+caller can cancel a worker operation through its opaque cancellation handle.
+
+Use `just test-project plainroot-auth` from the API workspace after enabling
+tests. The credential tests run on a private session bus and seed only
+synthetic values.

@@ -33,6 +33,9 @@ The API workspace builds:
 
 `third_party/md4c` is pinned here because `plainroot-ui-mdviewer` consumes it.
 
+[plainroot-auth](plainroot-auth/README.md) provides provider profile references
+and credential lifecycle through the desktop Secret Service.
+
 ## Build and test
 
 ```sh
