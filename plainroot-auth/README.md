@@ -19,6 +19,12 @@ operation again. A service outage preserves the profile name. An uncertain
 write requires reconciliation before reporting success or retrying. The
 caller can cancel a worker operation through its opaque cancellation handle.
 
+The GitHub device API starts an interactive transaction with the public client
+ID of a GitHub App that has device authorization enabled. The caller shows the
+GitHub verification URL and code, then polls on a worker at the delay returned
+in the view. After the provider verifies the account, the device handle can
+perform GitHub operations until its access token expires.
+
 Use `just test-project plainroot-auth` from the API workspace after enabling
 tests. The credential tests run on a private session bus and seed only
 synthetic values.

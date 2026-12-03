@@ -18,3 +18,12 @@ PLAINROOT_AUTH_0.2 {
     plainroot_auth_provider_request_v1;
     plainroot_auth_github_git_config_v1;
 } PLAINROOT_AUTH_0.1;
+
+PLAINROOT_AUTH_0.3 {
+  global:
+    plainroot_auth_github_device_begin_v1;
+    plainroot_auth_github_device_get_view_v1;
+    plainroot_auth_github_device_poll_v1;
+    plainroot_auth_github_device_request_v1;
+    plainroot_auth_github_device_destroy_v1;
+} PLAINROOT_AUTH_0.2;

@@ -1,4 +1,4 @@
-#include "auth_internal.hpp"
+#include "provider_internal.hpp"
 
 #include <plainroot/auth/provider.h>
 #include <plainroot/net/net.h>
@@ -44,6 +44,18 @@ const Route* provider_route(uint32_t action) {
     case PLAINROOT_AUTH_GITHUB_RECENT_REPOSITORIES: return &github_repositories;
     default: return nullptr;
   }
+}
+
+const Route* checked_route(uint32_t provider,
+                           const plainroot_auth_provider_request_options_v1* options,
+                           plainroot_auth_provider_event_fn_v1 callback) {
+  if (options == nullptr || options->struct_size < sizeof(*options) || callback == nullptr)
+    return nullptr;
+  const auto* route = provider_route(options->action);
+  if (route == nullptr || route->provider != provider || options->body_size > route->body_limit ||
+      (route->body_limit != 0 && (options->body == nullptr || options->body_size == 0)))
+    return nullptr;
+  return route;
 }
 
 struct AuthHeader {
@@ -125,22 +137,14 @@ bool write_all(int fd, std::string_view text) {
 
 }  // namespace
 
-extern "C" plainroot_auth_result_v1 plainroot_auth_provider_request_v1(
-    const plainroot_auth_profile* profile, const plainroot_auth_provider_request_options_v1* options,
-    plainroot_auth_provider_event_fn_v1 callback, void* user_data, plainroot_auth_operation* operation) {
-  if (profile == nullptr || options == nullptr || options->struct_size < sizeof(*options) ||
-      callback == nullptr)
-    return PLAINROOT_AUTH_INVALID_ARGUMENT;
-  const auto* route = provider_route(options->action);
-  if (route == nullptr || route->provider != profile->provider ||
-      options->body_size > route->body_limit ||
-      (route->body_limit != 0 && (options->body == nullptr || options->body_size == 0)))
-    return PLAINROOT_AUTH_INVALID_ARGUMENT;
-
-  plainroot::auth::Secret credential;
-  const auto access = plainroot::auth::read_profile_secret(profile, operation, credential);
-  if (access != PLAINROOT_AUTH_OK) return access;
-  if (plainroot::auth::operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+plainroot_auth_result_v1 plainroot::auth::request_with_credential(
+    uint32_t provider, const plainroot_auth_provider_request_options_v1* options,
+    plainroot_auth_provider_event_fn_v1 callback, void* user_data,
+    plainroot_auth_operation* operation, Secret credential) {
+  const auto* route = checked_route(provider, options, callback);
+  if (route == nullptr) return PLAINROOT_AUTH_INVALID_ARGUMENT;
+  if (operation_canceled(operation)) return PLAINROOT_AUTH_CANCELLED;
+  if (!valid_credential(secret_bytes(credential))) return PLAINROOT_AUTH_INVALID_ARGUMENT;
 
   plainroot_net_client* raw = nullptr;
   if (plainroot_net_client_create_v1(nullptr, &raw) != PLAINROOT_NET_OK)
@@ -199,6 +203,19 @@ extern "C" plainroot_auth_result_v1 plainroot_auth_provider_request_v1(
     }
   }
   return delivery.result;
+}
+
+extern "C" plainroot_auth_result_v1 plainroot_auth_provider_request_v1(
+    const plainroot_auth_profile* profile, const plainroot_auth_provider_request_options_v1* options,
+    plainroot_auth_provider_event_fn_v1 callback, void* user_data, plainroot_auth_operation* operation) {
+  if (profile == nullptr || checked_route(profile->provider, options, callback) == nullptr)
+    return PLAINROOT_AUTH_INVALID_ARGUMENT;
+
+  plainroot::auth::Secret credential;
+  const auto access = plainroot::auth::read_profile_secret(profile, operation, credential);
+  if (access != PLAINROOT_AUTH_OK) return access;
+  return plainroot::auth::request_with_credential(profile->provider, options, callback,
+                                                 user_data, operation, std::move(credential));
 }
 
 extern "C" plainroot_auth_result_v1 plainroot_auth_github_git_config_v1(
