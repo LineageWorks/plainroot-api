@@ -85,7 +85,7 @@ configure_and_build() {
         printf 'error: md4c source is missing: %s\n' "$MD4C_SOURCE_DIR" >&2; exit 1;
       }
       meson_args+=("-Dmd4c_source_dir=$MD4C_SOURCE_DIR") ;;
-    plainroot-toolkit) meson_args+=(-Dbuild_showcase=true) ;;
+    plainroot-toolkit) meson_args+=(-Dbuild_showcase=true -Dfile_preview=enabled) ;;
   esac
   if has_build_tests_option "$project_dir"; then meson_args+=("-Dbuild_tests=$BUILD_TESTS"); fi
 
