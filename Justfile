@@ -67,6 +67,14 @@ run-lua-todos *args:
     ./scripts/workspace.sh build-if-needed
     ./scripts/run-workspace.sh --locale {{quote(app_locale)}} "plainroot-toolkit/examples/lua_todos/po" plainroot-toolkit/examples/lua_todos/plainroot-toolkit-lua-todos "$@"
 
+[group("apps")]
+designer-todos view="tasks":
+    ./scripts/open-todo-in-designer.sh todos "{{view}}"
+
+[group("apps")]
+designer-lua-todos view="tasks":
+    ./scripts/open-todo-in-designer.sh lua-todos "{{view}}"
+
 [group("repos")]
 update:
     git submodule update --remote --merge

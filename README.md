@@ -47,6 +47,8 @@ just --set locale ru run-showcase
 just run-graph-demo
 just run-todos
 just run-lua-todos
+just designer-todos tasks
+just designer-lua-todos tasks
 just --set locale de run-audio-visualizer-test
 just stage
 ```
