@@ -1,106 +1,106 @@
 [submodule "plainroot-core"]
 	path = plainroot-core
-	url = git@github.com:LineageWorks/plainroot-core.git
+	url = https://github.com/LineageWorks/plainroot-core.git
 	branch = main
 
 [submodule "plainroot-net"]
 	path = plainroot-net
-	url = git@github.com:LineageWorks/plainroot-net.git
+	url = https://github.com/LineageWorks/plainroot-net.git
 	branch = main
 
 [submodule "plainroot-storage"]
 	path = plainroot-storage
-	url = git@github.com:LineageWorks/plainroot-storage.git
+	url = https://github.com/LineageWorks/plainroot-storage.git
 	branch = main
 
 [submodule "plainroot-config"]
 	path = plainroot-config
-	url = git@github.com:LineageWorks/plainroot-config.git
+	url = https://github.com/LineageWorks/plainroot-config.git
 	branch = main
 
 [submodule "plainroot-i18n"]
 	path = plainroot-i18n
-	url = git@github.com:LineageWorks/plainroot-i18n.git
+	url = https://github.com/LineageWorks/plainroot-i18n.git
 	branch = main
 
 [submodule "plainroot-audio"]
 	path = plainroot-audio
-	url = git@github.com:LineageWorks/plainroot-audio.git
+	url = https://github.com/LineageWorks/plainroot-audio.git
 	branch = main
 
 [submodule "plainroot-image"]
 	path = plainroot-image
-	url = git@github.com:LineageWorks/plainroot-image.git
+	url = https://github.com/LineageWorks/plainroot-image.git
 	branch = main
 
 [submodule "plainroot-render"]
 	path = plainroot-render
-	url = git@github.com:LineageWorks/plainroot-render.git
+	url = https://github.com/LineageWorks/plainroot-render.git
 	branch = main
 
 [submodule "plainroot-graph"]
 	path = plainroot-graph
-	url = git@github.com:LineageWorks/plainroot-graph.git
+	url = https://github.com/LineageWorks/plainroot-graph.git
 	branch = main
 
 [submodule "plainroot-graph-lua"]
 	path = plainroot-graph-lua
-	url = git@github.com:LineageWorks/plainroot-graph-lua.git
+	url = https://github.com/LineageWorks/plainroot-graph-lua.git
 	branch = main
 
 [submodule "plainroot-system-info"]
 	path = plainroot-system-info
-	url = git@github.com:LineageWorks/plainroot-system-info.git
+	url = https://github.com/LineageWorks/plainroot-system-info.git
 	branch = main
 
 [submodule "plainroot-audio-visualizer"]
 	path = plainroot-audio-visualizer
-	url = git@github.com:LineageWorks/plainroot-audio-visualizer.git
+	url = https://github.com/LineageWorks/plainroot-audio-visualizer.git
 	branch = main
 
 [submodule "plainroot-canvas-lua"]
 	path = plainroot-canvas-lua
-	url = git@github.com:LineageWorks/plainroot-canvas-lua.git
+	url = https://github.com/LineageWorks/plainroot-canvas-lua.git
 	branch = main
 
 [submodule "plainroot-gfx-vulkan"]
 	path = plainroot-gfx-vulkan
-	url = git@github.com:LineageWorks/plainroot-gfx-vulkan.git
+	url = https://github.com/LineageWorks/plainroot-gfx-vulkan.git
 	branch = main
 
 [submodule "plainroot-wayland"]
 	path = plainroot-wayland
-	url = git@github.com:LineageWorks/plainroot-wayland.git
+	url = https://github.com/LineageWorks/plainroot-wayland.git
 	branch = main
 
 [submodule "plainroot-settings-client"]
 	path = plainroot-settings-client
-	url = git@github.com:LineageWorks/plainroot-settings-client.git
+	url = https://github.com/LineageWorks/plainroot-settings-client.git
 	branch = main
 
 [submodule "plainroot-state"]
 	path = plainroot-state
-	url = git@github.com:LineageWorks/plainroot-state.git
+	url = https://github.com/LineageWorks/plainroot-state.git
 	branch = main
 
 [submodule "plainroot-validation"]
 	path = plainroot-validation
-	url = git@github.com:LineageWorks/plainroot-validation.git
+	url = https://github.com/LineageWorks/plainroot-validation.git
 	branch = main
 
 [submodule "plainroot-ui"]
 	path = plainroot-ui
-	url = git@github.com:LineageWorks/plainroot-ui.git
+	url = https://github.com/LineageWorks/plainroot-ui.git
 	branch = main
 
 [submodule "plainroot-ui-mdviewer"]
 	path = plainroot-ui-mdviewer
-	url = git@github.com:LineageWorks/plainroot-ui-mdviewer.git
+	url = https://github.com/LineageWorks/plainroot-ui-mdviewer.git
 	branch = main
 
 [submodule "plainroot-toolkit"]
 	path = plainroot-toolkit
-	url = git@github.com:LineageWorks/plainroot-toolkit.git
+	url = https://github.com/LineageWorks/plainroot-toolkit.git
 	branch = main
 
 [submodule "md4c"]

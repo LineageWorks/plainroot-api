@@ -8,7 +8,7 @@ roots.
 Clone the API workspace and its component repositories with:
 
 ```sh
-git clone --recurse-submodules git@github.com:LineageWorks/plainroot-api.git
+git clone --recurse-submodules https://github.com/LineageWorks/plainroot-api.git
 cd plainroot-api
 ```
 
@@ -76,3 +76,9 @@ repositories before committing updated root pins.
 
 Each library keeps its own public API and version. The submodule repositories
 remain independently buildable and versioned outside this aggregate root.
+
+## License
+
+The workspace scripts, build files, and accompanying workspace documentation are
+licensed under the [MIT License](LICENSE). Each component retains its own license.
+For example, [plainroot-auth](plainroot-auth/LICENSE) uses the GNU LGPL.
