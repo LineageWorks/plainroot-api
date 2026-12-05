@@ -38,6 +38,12 @@ and credential lifecycle through the desktop Secret Service.
 
 ## Build and test
 
+Install development files for Lua 5.5 or Lua 5.4. Meson checks versioned
+Lua 5.5 pkg-config packages first and also accepts a supported `lua.pc`.
+After switching Lua versions, rebuild the API and Desktop workspaces together
+so the embedded runtimes and native Validation module use the same Lua ABI.
+Keep shared configuration and view scripts compatible with Lua 5.4.
+
 ```sh
 just build
 just build-tests
