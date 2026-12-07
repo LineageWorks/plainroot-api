@@ -13,3 +13,5 @@
   draws an outline.
 - Toolkit File Preview provides a shared GTK bookmarks reader.
 - Wayland output snapshots report compositor logical geometry when available.
+- Toolkit ships an optional Shortcut Config companion for transactional Lua
+  shortcut reloads.
