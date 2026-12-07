@@ -10,6 +10,8 @@
   from the selected option.
 - UI 0.50.0 reports text-area selection changes so applications can keep
   their document state in sync with keyboard and accessibility input.
+- UI 0.51.0 and Toolkit 0.32.1 expose read-only terminal viewport text and
+  caret position through AT-SPI.
 - Shared plain-text and Markdown file previews follow each paragraph's
   direction, including inside Arabic and Hebrew interfaces.
 - Keep the requested end of horizontal UI scroll areas visible on resize
