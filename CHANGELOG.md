@@ -6,6 +6,8 @@
   libraries and their staged Meson SDK.
 - Toolkit restores the invoking control's focus when returning from a
   portal file chooser.
+- UI list options preserve a distinct keyboard outline as focus moves away
+  from the selected option.
 - Shared plain-text and Markdown file previews follow each paragraph's
   direction, including inside Arabic and Hebrew interfaces.
 - Keep the requested end of horizontal UI scroll areas visible on resize
