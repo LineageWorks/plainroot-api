@@ -17,3 +17,5 @@
   shortcut reloads.
 - Verified Vulkan surface recovery through resize, remap, and compositor loss
   on headless Labwc using the staged renderer.
+- Settings Client 0.2.0 adds revision-aware Appearance transactions while
+  preserving the v1 image-path calls.
