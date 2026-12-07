@@ -21,3 +21,5 @@
   preserving the v1 image-path calls.
 - Toolkit delivers focus changes to screen readers when a modal opens or
   closes. Verified in the staged Editor with Orca and an external AT-SPI client.
+- The native C++ and Lua Todo examples and the headless fixture share the same
+  task rules. Lua views retain search focus and selection across list refresh.
