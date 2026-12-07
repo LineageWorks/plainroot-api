@@ -4,6 +4,8 @@
 
 - Establish the first versioned API aggregate for independently versioned
   libraries and their staged Meson SDK.
+- Shared plain-text and Markdown file previews follow each paragraph's
+  direction, including inside Arabic and Hebrew interfaces.
 - Keep the requested end of horizontal UI scroll areas visible on resize
   while preserving manual scrolling.
 - Core 0.12.0 and Config 0.3.0 add bounded directory-scoped reads and Lua
