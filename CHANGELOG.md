@@ -11,3 +11,4 @@
   as the original shortcut press.
 - UI dropdowns reserve room for the selected label even when keyboard focus
   draws an outline.
+- Toolkit File Preview provides a shared GTK bookmarks reader.
