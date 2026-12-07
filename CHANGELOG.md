@@ -9,3 +9,5 @@
   the compositor reports progress.
 - Toolkit keeps key repeats in the same modal, window, or application scope
   as the original shortcut press.
+- UI dropdowns reserve room for the selected label even when keyboard focus
+  draws an outline.
