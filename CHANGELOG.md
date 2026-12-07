@@ -6,6 +6,8 @@
   libraries and their staged Meson SDK.
 - Core 0.12.0 and Config 0.3.0 add bounded directory-scoped reads and Lua
   includes, with existing C exports and library SONAMEs preserved.
+- Toolkit Lua 0.11.0 validates and creates views through a retained bundle
+  directory. Graph Lua 0.2.0 uses the same directory for graph specifications.
 - Toolkit now limits frame retries for hidden or otherwise unavailable Wayland
   outputs. This preserves rendering on other outputs and resumes promptly when
   the compositor reports progress.
