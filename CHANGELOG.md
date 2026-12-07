@@ -8,6 +8,8 @@
   includes, with existing C exports and library SONAMEs preserved.
 - Toolkit Lua 0.11.0 validates and creates views through a retained bundle
   directory. Graph Lua 0.2.0 uses the same directory for graph specifications.
+- UI 0.49.0 and Toolkit Lua 0.12.0 support wrapping text that updates through
+  a Lua string binding.
 - Toolkit now limits frame retries for hidden or otherwise unavailable Wayland
   outputs. This preserves rendering on other outputs and resumes promptly when
   the compositor reports progress.
