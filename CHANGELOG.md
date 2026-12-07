@@ -4,6 +4,8 @@
 
 - Establish the first versioned API aggregate for independently versioned
   libraries and their staged Meson SDK.
+- Toolkit restores the invoking control's focus when returning from a
+  portal file chooser.
 - Shared plain-text and Markdown file previews follow each paragraph's
   direction, including inside Arabic and Hebrew interfaces.
 - Keep the requested end of horizontal UI scroll areas visible on resize
