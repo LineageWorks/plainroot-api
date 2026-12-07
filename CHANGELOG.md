@@ -15,3 +15,5 @@
 - Wayland output snapshots report compositor logical geometry when available.
 - Toolkit ships an optional Shortcut Config companion for transactional Lua
   shortcut reloads.
+- Verified Vulkan surface recovery through resize, remap, and compositor loss
+  on headless Labwc using the staged renderer.
