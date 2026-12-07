@@ -1,7 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 (unreleased)
 
+- Establish the first versioned API aggregate for independently versioned
+  libraries and their staged Meson SDK.
 - Toolkit now limits frame retries for hidden or otherwise unavailable Wayland
   outputs. This preserves rendering on other outputs and resumes promptly when
   the compositor reports progress.
