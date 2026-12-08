@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- Apply wallpaper audio brightness to solid-color Vulkan render passes.
 - Establish the first versioned API aggregate for independently versioned
   libraries and their staged Meson SDK.
 - Toolkit restores the invoking control's focus when returning from a
