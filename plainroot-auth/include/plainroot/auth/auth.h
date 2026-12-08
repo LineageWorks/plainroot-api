@@ -1,3 +1,12 @@
+/**
+ * @file
+ * @brief Authentication service context, account profiles, and Secret Service credential storage.
+ *
+ * Inspect a profile's credential state before resolving its value. Static
+ * credentials remain in Secret Service during inspection. Use the API's
+ * release functions for owned handles and credential output.
+ */
+
 #ifndef PLAINROOT_AUTH_AUTH_H
 #define PLAINROOT_AUTH_AUTH_H
 
@@ -59,17 +68,17 @@ typedef enum plainroot_auth_capability_v1 {
 
 typedef struct plainroot_auth_profile_view_v1 {
   size_t struct_size;
-  /* Provider kind and name together identify the local credential reference. */
+  /** Provider kind and name together identify the local credential reference. */
   uint32_t provider;
   uint32_t capabilities;
   char name[65];
   char resource_origin[32];
-  /* Zero means that the identity or refresh expiry is unknown. */
+  /** Zero means that the identity or refresh expiry is unknown. */
   uint64_t verified_account_id;
   int64_t refresh_expires_unix_seconds;
 } plainroot_auth_profile_view_v1;
 
-/* Inspect a local profile without a provider request or an unlock prompt.
+/** Inspect a local profile without a provider request or an unlock prompt.
  * Initialize struct_size before calling. The view reports connector
  * capabilities, while the provider enforces granted permissions at request
  * time. Local metadata does not establish that a credential is still valid
@@ -81,7 +90,7 @@ PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_get_view_v1(
     const plainroot_auth_profile *profile, plainroot_auth_operation *operation,
     plainroot_auth_profile_view_v1 *out_view);
 
-/* Open a local profile reference without keyring I/O. The name is copied
+/** Open a local profile reference without keyring I/O. The name is copied
  * and must contain 1–64 ASCII letters, digits, dots, underscores or hyphens.
  * An existing IDE profile resolves its original keyring item in place.
  * A profile is immutable and can be reused from multiple threads. */
@@ -90,16 +99,16 @@ PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_open_v1(
     plainroot_auth_profile **out_profile);
 PLAINROOT_AUTH_API void plainroot_auth_profile_destroy_v1(plainroot_auth_profile *profile);
 
-/* Use a fresh operation for each call that needs cancellation. Cancel may run
+/** Use a fresh operation for each call that needs cancellation. Cancel may run
  * from another thread. Destroy the handle after all users have returned. */
 PLAINROOT_AUTH_API plainroot_auth_operation *plainroot_auth_operation_create_v1(void);
-/* Permit system keyring prompts when the user explicitly saves or removes
+/** Permit system keyring prompts when the user explicitly saves or removes
  * a credential. Read-only operations and OAuth refresh remain silent. */
 PLAINROOT_AUTH_API plainroot_auth_operation *plainroot_auth_operation_create_interactive_v1(void);
 PLAINROOT_AUTH_API void plainroot_auth_operation_cancel_v1(plainroot_auth_operation *operation);
 PLAINROOT_AUTH_API void plainroot_auth_operation_destroy_v1(plainroot_auth_operation *operation);
 
-/* Keyring calls block and belong on a worker thread. A null operation
+/** Keyring calls block and belong on a worker thread. A null operation
  * disables caller cancellation. Probe reports presence without reading the
  * value. Without an interactive operation, a save or removal that needs a
  * prompt returns INTERACTION_REQUIRED without showing it. A cancelled or
@@ -113,7 +122,7 @@ PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_set_credentia
 PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_remove_credential_v1(
     const plainroot_auth_profile *profile, plainroot_auth_operation *operation);
 
-/* Explicitly request unlock of the matching item or the default collection.
+/** Explicitly request unlock of the matching item or the default collection.
  * For a new item, create the default collection if it is missing. This call
  * may display the system keyring prompt. */
 PLAINROOT_AUTH_API plainroot_auth_result_v1 plainroot_auth_profile_unlock_v1(
