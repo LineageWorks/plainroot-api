@@ -8,6 +8,11 @@
 	url = https://github.com/LineageWorks/plainroot-net.git
 	branch = main
 
+[submodule "plainroot-auth"]
+	path = plainroot-auth
+	url = https://github.com/LineageWorks/plainroot-auth.git
+	branch = main
+
 [submodule "plainroot-storage"]
 	path = plainroot-storage
 	url = https://github.com/LineageWorks/plainroot-storage.git

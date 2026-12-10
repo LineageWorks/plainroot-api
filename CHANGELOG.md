@@ -5,6 +5,8 @@
 - Apply wallpaper audio brightness to solid-color Vulkan render passes.
 - Establish the first versioned API aggregate for independently versioned
   libraries and their staged Meson SDK.
+- Pin Auth from its independent repository at the existing `plainroot-auth/`
+  path.
 - Toolkit restores the invoking control's focus when returning from a
   portal file chooser.
 - UI list options preserve a distinct keyboard outline as focus moves away

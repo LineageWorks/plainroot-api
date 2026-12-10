@@ -34,7 +34,10 @@ The API workspace builds:
 `third_party/md4c` is pinned here because `plainroot-ui-mdviewer` consumes it.
 
 [plainroot-auth](plainroot-auth/README.md) provides provider profile references
-and credential lifecycle through the desktop Secret Service.
+and credential lifecycle through the desktop Secret Service. Auth releases
+independently, and this workspace pins its reviewed commit at `plainroot-auth/`.
+After updating an existing API checkout to the submodule layout, initialize
+Auth with `git submodule update --init -- plainroot-auth`.
 
 ## Build and test
 
