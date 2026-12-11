@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Keep sortable table headers visible during keyboard navigation and
+  accessibility actions.
 - Resolve stylesheet margins once per widget measurement or placement.
 - Apply wallpaper audio brightness to solid-color Vulkan render passes.
 - Establish the first versioned API aggregate for independently versioned
