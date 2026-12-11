@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose clipped character bounds for editable text and refresh AT-SPI after caret movement.
+
 - Expose F1 through F12 and Insert to focused widget input.
 
 - Expose direct AT-SPI text editing for supported text fields and areas using their normal edit path.
