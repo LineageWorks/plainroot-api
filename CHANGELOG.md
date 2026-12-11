@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin Vulkan layer invalidation so concurrent updates preserve correct compositing.
+
 - Pin UI focus restoration and drag cancellation across responsive layouts.
 
 - Pin UI support for visible rich-text character bounds through AT-SPI.
