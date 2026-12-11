@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Pin UI and Toolkit support for custom viewport text geometry and AT-SPI range queries.
+
 - Send the active sortable table header to screen readers through AT-SPI.
 - Keep sortable table headers visible during keyboard navigation and
   accessibility actions.
