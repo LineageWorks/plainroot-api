@@ -2,6 +2,8 @@
 
 ## 0.1.0 (unreleased)
 
+- Pin explicit accessibility actions and localized AT-SPI labels in UI and Toolkit.
+
 - Pin UI and Toolkit support for custom viewport text geometry and AT-SPI range queries.
 
 - Send the active sortable table header to screen readers through AT-SPI.
