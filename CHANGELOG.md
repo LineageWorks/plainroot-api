@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin UI focus restoration and drag cancellation across responsive layouts.
+
 - Pin UI support for visible rich-text character bounds through AT-SPI.
 
 - Pin explicit accessibility actions and localized AT-SPI labels in UI and Toolkit.
