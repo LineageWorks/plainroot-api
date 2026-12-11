@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin UI support for visible rich-text character bounds through AT-SPI.
+
 - Pin explicit accessibility actions and localized AT-SPI labels in UI and Toolkit.
 
 - Pin UI and Toolkit support for custom viewport text geometry and AT-SPI range queries.
