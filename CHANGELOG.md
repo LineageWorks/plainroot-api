@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose direct AT-SPI text editing for supported text fields and areas using their normal edit path.
+
 - Pin Vulkan layer invalidation so concurrent updates preserve correct compositing.
 
 - Pin UI focus restoration and drag cancellation across responsive layouts.
