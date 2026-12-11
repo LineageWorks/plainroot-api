@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Expose custom function plots with a chart accessibility role.
+
 - Expose clipped character bounds for editable text and refresh AT-SPI after caret movement.
 
 - Expose F1 through F12 and Insert to focused widget input.
