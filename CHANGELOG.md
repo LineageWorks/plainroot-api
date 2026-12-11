@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Pin the UI fix that keeps keyboard focus visible after scroll reflow.
+
 - Add changelog baselines for eleven shared libraries and document the API versions they track.
 
 - Pin Vulkan bitmap-strike rendering and Toolkit emoji font fallback.
