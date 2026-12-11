@@ -2,6 +2,7 @@
 
 ## 0.1.0 (unreleased)
 
+- Send the active sortable table header to screen readers through AT-SPI.
 - Keep sortable table headers visible during keyboard navigation and
   accessibility actions.
 - Resolve stylesheet margins once per widget measurement or placement.
