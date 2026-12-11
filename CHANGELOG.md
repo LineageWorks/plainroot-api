@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add changelog baselines for eleven shared libraries and document the API versions they track.
+
 - Pin Vulkan bitmap-strike rendering and Toolkit emoji font fallback.
 
 - Expose custom function plots with a chart accessibility role.
