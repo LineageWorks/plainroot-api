@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## Unreleased
 
 - Pin explicit accessibility actions and localized AT-SPI labels in UI and Toolkit.
 
@@ -10,11 +10,15 @@
 - Keep sortable table headers visible during keyboard navigation and
   accessibility actions.
 - Resolve stylesheet margins once per widget measurement or placement.
+
+- Pin Auth from its independent repository at the existing `plainroot-auth/`
+  path.
+
+## 0.1.0
+
 - Apply wallpaper audio brightness to solid-color Vulkan render passes.
 - Establish the first versioned API aggregate for independently versioned
   libraries and their staged Meson SDK.
-- Pin Auth from its independent repository at the existing `plainroot-auth/`
-  path.
 - Toolkit restores the invoking control's focus when returning from a
   portal file chooser.
 - UI list options preserve a distinct keyboard outline as focus moves away
