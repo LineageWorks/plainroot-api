@@ -1,8 +1,8 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-locale := ""
-app_locale := if locale == "" { "en" } else { locale }
-visualizer_locale := if locale == "" { "system" } else { locale }
+locale := env_var_or_default("PLAINROOT_LOCALE", "system")
+app_locale := locale
+visualizer_locale := locale
 shared_scripts := env_var_or_default("PLAINROOT_SCRIPTS_ROOT", "../plainroot-scripts")
 
 [group("help")]
